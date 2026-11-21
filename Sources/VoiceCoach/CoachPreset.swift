@@ -13,6 +13,14 @@ public enum CoachPreset: String, Codable, CaseIterable, Sendable {
         }
     }
 
+    public var runOnSeconds: Double {
+        switch self {
+        case .presentation: return 15
+        case .oneOnOne: return 20
+        case .group: return 15
+        }
+    }
+
     public var talkShareHigh: Double? {
         switch self {
         case .presentation: return nil

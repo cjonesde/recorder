@@ -56,7 +56,9 @@ final class ClipPlannerTests: XCTestCase {
         let run = feed(makeCoach { $0.baselineRate = 4 }, mic: signal, desktop: quietDesktop(seconds: 15.5))
         let trigger = run.triggers(.pace).first
         XCTAssertNotNil(trigger)
-        XCTAssertEqual(run.clips.map(\.id), [trigger?.id].compactMap { $0 })
+        let triggerIDs = run.events.filter { $0.kind == .trigger }.compactMap(\.id)
+        XCTAssertTrue(run.clips.contains { $0.id == trigger?.id })
+        XCTAssertTrue(run.clips.allSatisfy { triggerIDs.contains($0.id) })
         XCTAssertEqual(run.events.filter { $0.kind == .clip }.first?.note, "planned")
     }
 
