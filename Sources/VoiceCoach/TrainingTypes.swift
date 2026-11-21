@@ -179,6 +179,13 @@ public struct MeasureReading: Equatable, Sendable {
     public var band: TargetBand?
     public var inBand: Bool?
     public var score: Double?
+
+    public init(value: Double? = nil, band: TargetBand? = nil, inBand: Bool? = nil, score: Double? = nil) {
+        self.value = value
+        self.band = band
+        self.inBand = inBand
+        self.score = score
+    }
 }
 
 public struct RibbonPoint: Equatable, Sendable {
@@ -238,6 +245,16 @@ public struct TrainingResult: Codable, Equatable, Sendable {
     public var levelDB: Double?
     public var clarity: ClarityLevels?
     public var pitchSpanST: Double?
+}
+
+extension TrainingResult {
+    public func cue(for measure: TrainingMeasure) -> TrainingCue? {
+        guard let entry = measures[measure], let band = entry.band, let median = entry.median else { return nil }
+        if let high = band.high, median > high { return TrainingCue.cue(for: measure, above: true) }
+        if let low = band.low, median < low { return TrainingCue.cue(for: measure, above: false) }
+        guard band.low == nil || band.high == nil else { return nil }
+        return TrainingCue.cue(for: measure, above: band.low == nil)
+    }
 }
 
 public struct TrainingProfile: Codable, Equatable, Sendable {

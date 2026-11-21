@@ -22,7 +22,8 @@ final class CoachHUDSnapshotTests: XCTestCase {
         fast.litCues = [.pace]
         var full = fast
         full.gate = .them
-        full.litCues = [.pace, .soStarts, .risingEndings, .trailingEndings]
+        full.litCues = Set(CoachHUDView.cueOrder)
+        full.clarity = 0.6
         full.talkShare = 0.7
         full.talkShareHigh = true
         let states: [(String, CoachHUDState, Bool)] = [("idle", idle, false), ("speaking", speaking, false), ("fast", fast, false), ("all-cues", full, false), ("paused", speaking, true)]

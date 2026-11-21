@@ -14,7 +14,7 @@ private final class HUDWindow: NSPanel {
 @MainActor
 final class CoachHUDPanel: NSObject, NSWindowDelegate {
     static let shared = CoachHUDPanel()
-    static let size = NSSize(width: 196, height: 30)
+    static let size = NSSize(width: 280, height: 30)
     static let gapBelowMenuBar: CGFloat = 6
 
     private var panel: NSPanel?
@@ -73,11 +73,15 @@ final class CoachHUDPanel: NSObject, NSWindowDelegate {
 struct CoachHUDView: View {
     @Environment(CoachController.self) private var coach
 
-    static let cueOrder: [DetectorID] = [.pace, .soStarts, .risingEndings, .trailingEndings]
+    static let cueOrder: [DetectorID] = [.pace, .runOn, .clarity, .melody, .accent, .soStarts, .risingEndings, .trailingEndings]
 
     static func symbol(_ detector: DetectorID) -> String {
         switch detector {
         case .pace: return "tortoise.fill"
+        case .runOn: return "pause.fill"
+        case .clarity: return "mouth.fill"
+        case .melody: return "waveform.path"
+        case .accent: return "globe.americas.fill"
         case .soStarts: return "repeat"
         case .risingEndings: return "arrow.up.right"
         case .trailingEndings: return "arrow.down.right"
@@ -112,7 +116,7 @@ struct CoachHUDContent: View {
     var body: some View {
         HStack(spacing: 8) {
             GateDot(gate: state.gate, talkShare: state.talkShare, talkShareHigh: state.talkShareHigh)
-            EnergyBar(value: state.energy)
+            EnergyBar(value: state.energy, clarity: state.clarity)
             HStack(spacing: 3) {
                 ForEach(CoachHUDView.cueOrder, id: \.self) { detector in
                     Image(systemName: CoachHUDView.symbol(detector))
@@ -168,6 +172,7 @@ private struct GateDot: View {
 
 private struct EnergyBar: View {
     let value: Double?
+    let clarity: Double?
 
     static let cool = (red: 0.45, green: 0.55, blue: 0.68)
     static let warm = (red: 1.0, green: 0.55, blue: 0.15)
@@ -182,18 +187,32 @@ private struct EnergyBar: View {
     }
 
     var body: some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.12))
-                if let value {
-                    Capsule()
-                        .fill(fill)
-                        .frame(width: max(8, proxy.size.width * value))
+        VStack(spacing: 2) {
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.white.opacity(0.12))
+                    if let value {
+                        Capsule()
+                            .fill(fill)
+                            .frame(width: max(8, proxy.size.width * value))
+                    }
                 }
             }
+            .frame(width: 72, height: 8)
+            if let clarity {
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.white.opacity(0.12))
+                        Capsule()
+                            .fill(Color.white.opacity(0.75))
+                            .frame(width: max(4, proxy.size.width * clarity))
+                    }
+                }
+                .frame(width: 72, height: 2)
+            }
         }
-        .frame(width: 72, height: 8)
         .animation(.easeOut(duration: 0.3), value: value)
+        .animation(.easeOut(duration: 0.3), value: clarity)
     }
 }
 

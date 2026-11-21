@@ -80,6 +80,9 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(result.score, 1)
         XCTAssertEqual(result.nextFocus, .pace)
         XCTAssertTrue(result.cues.isEmpty)
+        XCTAssertEqual(result.cue(for: .pace), .slower)
+        XCTAssertEqual(result.cue(for: .energy), .moreEnergy)
+        XCTAssertNil(result.cue(for: .melody))
     }
 
     func testResultRoundTripsThroughJSONWithMeasureNamesAsKeys() throws {

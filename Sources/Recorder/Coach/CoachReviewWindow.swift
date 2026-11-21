@@ -83,7 +83,7 @@ struct CoachReviewView: View {
     @Environment(RecorderModel.self) private var model
     @State private var review = CoachReviewModel()
 
-    static let promotable: [DetectorID] = [.pace, .soStarts, .risingEndings, .trailingEndings, .talkShare]
+    static let promotable: [DetectorID] = [.pace, .soStarts, .risingEndings, .trailingEndings, .talkShare, .clarity, .runOn, .melody, .accent]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -198,6 +198,10 @@ extension DetectorID {
         case .raisedVoice: return "Raised pitch and level"
         case .talkShare: return "Talk share"
         case .interruptions: return "Interruptions"
+        case .clarity: return "Mumbling"
+        case .melody: return "Flat pitch"
+        case .runOn: return "Talking without a pause"
+        case .accent: return "th with a hiss"
         }
     }
 }
