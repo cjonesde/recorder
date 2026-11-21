@@ -275,6 +275,9 @@ moments**; switch this off under Settings > Coach. History, deck and voice check
   right word when you said the wrong one, and the reverse. Treat a slip as a prompt to listen
   to the clip, not as a verdict.
 - Clarity is two acoustic values, not a measure of how well people understand you.
+- The `th` check needs the word timings of the Apple engine to line up with the microphone
+  audio within about 50 ms. The coach shifts the timings by the time the transcript runs ahead
+  of the microphone, but the result is untested on real audio.
 - The window does not judge content, structure or filler words other than "so".
 
 Not settled yet: whether an own-voice baseline counts as a biometric profile, whether acoustic

@@ -135,6 +135,7 @@ final class TrainingSession {
 
 struct TrainingView: View {
     @Environment(RecorderModel.self) private var model
+    @Environment(TrainingStore.self) private var store
     @State private var session = TrainingSession()
 
     var body: some View {
@@ -145,6 +146,9 @@ struct TrainingView: View {
             Divider()
             detail
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .onChange(of: model.lastTrainingResult) { _, result in
+            session.advanceVoiceStep(after: result, profile: store.profile(mic: CoachController.currentMicrophoneName()))
         }
     }
 
@@ -242,9 +246,6 @@ private struct TrainingSetupView: View {
             }
             .padding(24)
             .frame(maxWidth: 720, alignment: .leading)
-        }
-        .onChange(of: model.lastTrainingResult) { _, result in
-            session.advanceVoiceStep(after: result, profile: profile)
         }
     }
 

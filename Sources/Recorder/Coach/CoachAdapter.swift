@@ -266,6 +266,7 @@ final class CoachController {
     @ObservationIgnored private var seenLines = Set<UUID>()
     @ObservationIgnored private var lines: (@MainActor () -> [TranscriptLine])?
     @ObservationIgnored private var hypothesis: (@MainActor () -> String)?
+    @ObservationIgnored private var lineOffset: (@MainActor () -> Double)?
     @ObservationIgnored private let store: CoachStore
     @ObservationIgnored var showsPanel = true
 
@@ -286,7 +287,8 @@ final class CoachController {
         lines: @escaping @MainActor () -> [TranscriptLine],
         training plan: TrainingPlan? = nil,
         profile: TrainingProfile? = nil,
-        hypothesis: (@MainActor () -> String)? = nil
+        hypothesis: (@MainActor () -> String)? = nil,
+        lineOffset: (@MainActor () -> Double)? = nil
     ) {
         if isActive { stop(discard: true) }
         microphoneName = Self.currentMicrophoneName()
@@ -327,6 +329,7 @@ final class CoachController {
         self.pump = pump
         self.plan = plan
         self.hypothesis = plan == nil ? nil : hypothesis
+        self.lineOffset = lineOffset
         training = nil
         lastResult = nil
         self.lines = engine == nil ? nil : lines
@@ -369,6 +372,7 @@ final class CoachController {
         self.pump = nil
         lines = nil
         hypothesis = nil
+        lineOffset = nil
         plan = nil
         training = nil
         isActive = false
@@ -408,13 +412,14 @@ final class CoachController {
         guard let pump, let lines else { return }
         let fresh = lines().filter { seenLines.insert($0.id).inserted }
         let training = plan != nil
+        let lead = fresh.isEmpty ? 0 : (lineOffset?() ?? 0)
         pump.ingest(lines: fresh.map { line in
             CoachLine(
-                time: line.time,
+                time: max(0, line.time - lead),
                 text: line.text,
                 isOwn: training ? line.speaker != "Them" : line.speaker == "You",
-                end: line.end,
-                words: line.words.map { CoachWord(text: $0.text, start: $0.start, end: $0.end) }
+                end: line.end.map { $0 - lead },
+                words: line.words.map { CoachWord(text: $0.text, start: $0.start - lead, end: $0.end - lead) }
             )
         })
         if let hypothesis { pump.setHypothesis(hypothesis()) }

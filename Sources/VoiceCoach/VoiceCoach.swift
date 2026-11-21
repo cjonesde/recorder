@@ -219,7 +219,8 @@ public final class VoiceCoach {
 
     public func trainingResult() -> TrainingResult? {
         guard var director else { return nil }
-        director.heard(final: heardFinal, hypothesis: "")
+        let spoken = [heardFinal, hypothesis].filter { !$0.isEmpty }.joined(separator: " ")
+        director.heard(final: spoken, hypothesis: "")
         return director.result(seconds: lastTime, summary: finish())
     }
 

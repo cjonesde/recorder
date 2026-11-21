@@ -5,12 +5,6 @@ import Foundation
 /// One confirmed line of the live transcript, timestamped relative to the
 /// start of the recording. `speaker` is a display label ("You"/"Them" from
 /// channel attribution, "Speaker N" from diarization) or nil when unknown.
-struct TranscriptWord: Equatable {
-    let text: String
-    let start: TimeInterval
-    let end: TimeInterval
-}
-
 struct TranscriptLine: Identifiable, Equatable {
     let id = UUID()
     let time: TimeInterval
@@ -34,4 +28,10 @@ struct TranscriptLine: Identifiable, Equatable {
         }
         return String(format: "%02d:%02d", minutes, seconds)
     }
+}
+
+struct TranscriptWord: Equatable {
+    let text: String
+    let start: TimeInterval
+    let end: TimeInterval
 }

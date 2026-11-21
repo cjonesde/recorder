@@ -202,6 +202,17 @@ final class TrainingTests: XCTestCase {
         XCTAssertEqual(result.plan.focus, [.accent])
     }
 
+    func testWordsStillProvisionalAtTheEndCountInTheResult() throws {
+        let session = DrillCatalog.scriptSession(text: "Good morning. Today I show three things.", language: "en")
+        let coach = makeCoach { $0.training = .drill(session) }
+        _ = feed(coach, mic: talk(4, syllables: 4), desktop: quietDesktop(seconds: 5), lines: [CoachLine(time: 1, text: "Good morning.", isOwn: true, end: 2)])
+        coach.setHypothesis("today I show three things")
+        let outcome = try XCTUnwrap(coach.trainingResult()?.drill)
+        XCTAssertEqual(outcome.itemsRead, 2)
+        XCTAssertEqual(outcome.words, 7)
+        XCTAssertEqual(outcome.wordsHeard, 7)
+    }
+
     func testVoiceCheckFillsTheProfileAndJudgesWhetherClarityIsMeasurable() throws {
         func take(_ step: VoiceCheckStep, _ audio: [Float]) throws -> TrainingResult {
             let coach = makeCoach { $0.training = .voiceCheck(step, language: "en") }

@@ -59,7 +59,7 @@ final class TrainingStoreTests: XCTestCase {
 
     func testVoiceCheckBuildsAProfilePerMicrophoneAndStaysOutOfHistory() throws {
         let store = TrainingStore(directory: directory)
-        store.finish(try result(.voiceCheck(.normal, language: "en")), mic: "Desk mic")
+        store.finish(try result(.voiceCheck(.normal, language: "en"), seconds: 30), mic: "Desk mic")
         XCTAssertNotNil(store.profile(mic: "Desk mic")?.rate)
         XCTAssertNil(store.profile(mic: "Headset"))
         XCTAssertTrue(store.history.records.isEmpty)

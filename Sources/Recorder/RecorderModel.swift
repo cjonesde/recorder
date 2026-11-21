@@ -422,12 +422,15 @@ final class RecorderModel {
             }
         }
 
+        startCoach(session: session, meeting: meeting, mode: mode)
+
         // Start both captures.
         heartbeat?.resetLongest()
         do {
             try tap.start(writingTo: session.desktopURL)
             try mic.start(writingTo: session.micURL)
         } catch {
+            coach.stop(discard: true)
             statusMessage = "Could not start capture: \(error.localizedDescription)"
             diagnostics?.record("capture failed", detail: error.localizedDescription)
             stopDiagnosticsSampling()
@@ -459,7 +462,6 @@ final class RecorderModel {
         state = .recording
         statusMessage = nil
         startElapsedTimer(from: now)
-        startCoach(session: session, meeting: meeting, mode: mode)
     }
 
     private func startCoach(session: RecordingSession, meeting: Meeting?, mode: AudioHandlingMode) {
@@ -475,7 +477,8 @@ final class RecorderModel {
             lines: { live.confirmedLines },
             training: training?.plan,
             profile: TrainingStore.shared.profile(mic: CoachController.currentMicrophoneName()),
-            hypothesis: { live.hypothesis }
+            hypothesis: { live.hypothesis },
+            lineOffset: { live.engine.inbox.micLeadSeconds }
         )
     }
 
