@@ -4,6 +4,7 @@ import CoreAudio
 import AudioToolbox
 import Accelerate
 import os
+import Synchronization
 
 /// Core Audio process tap (global system mix) -> desktop.caf
 ///
@@ -29,13 +30,13 @@ final class SystemAudioTap {
 
     /// dBFS per buffer (throttled to ~10-20 Hz). Called on the audio thread.
     var onLevelDB: ((Float) -> Void)?
-    /// Called on an arbitrary thread on a fatal, unrecoverable error.
-    var onFatalError: ((Error) -> Void)?
+    var onCaptureError: ((Error) -> Void)?
     /// Mono desktop samples as they are flushed to disk, with the capture sample
     /// rate. Called on the background writer thread (never the realtime IOProc);
     /// the pointer is only valid for the duration of the call. Pause is honored
     /// upstream: the IOProc stops enqueueing while paused.
     var onSamples: ((UnsafePointer<Float>, Int, Double) -> Void)?
+    var onGap: ((CaptureRingDrain.Gap, Double) -> Void)?
 
     // MARK: - Errors
 
@@ -81,6 +82,15 @@ final class SystemAudioTap {
     /// `paused` gate via a dedicated atomic flag, so the realtime path stays lock-light.
     private let lock = OSAllocatedUnfairLock()
 
+    private let outputDevice: () throws -> AudioObjectID
+    private let deliveredRate = Atomic<UInt64>(0)
+    private var rateListener: AudioObjectPropertyListenerBlock?
+    private var tapBuffers: UnsafeMutableAudioBufferListPointer?
+
+    init(outputDevice: (() throws -> AudioObjectID)? = nil) {
+        self.outputDevice = outputDevice ?? Self.defaultSystemOutputDevice
+    }
+
     private var tapID = AudioObjectID(kAudioObjectUnknown)
     private var aggregateID = AudioObjectID(kAudioObjectUnknown)
     private var ioProcID: AudioDeviceIOProcID?
@@ -117,6 +127,9 @@ final class SystemAudioTap {
     /// Preallocated destination for `resampler` output.
     private var resampleScratch: UnsafeMutablePointer<Float>?
     private let resampleCapacity = 16_384
+    private var silence: UnsafeMutablePointer<Float>?
+    private var ringRate: Double = 0
+    private var nextExpectedHostTime: UInt64?
     /// Background thread that drains `ring` to `file`.
     private var writerThread: Thread?
     /// Set true by `stop()` to tell the writer to drain and exit.
@@ -227,10 +240,15 @@ final class SystemAudioTap {
         // 3) Spin up the off-realtime writer (ring + drain thread) BEFORE the
         //    IOProc starts producing. ~4 s of mono float headroom; the IOProc
         //    only ever copies into this ring, never touches the disk.
-        let ringFrames = max(Int(writeFmt.sampleRate / 2), 4096)
+        let ringFrames = CaptureRingDrain.ringCapacity(sampleRate: writeFmt.sampleRate, keepsAudio: url != nil)
         let newRing = FloatRingBuffer(capacityFrames: ringFrames)
         self.ring = newRing
         self.scratch = UnsafeMutablePointer<Float>.allocate(capacity: scratchCapacity)
+        let silence = UnsafeMutablePointer<Float>.allocate(capacity: scratchCapacity)
+        silence.initialize(repeating: 0, count: scratchCapacity)
+        self.silence = silence
+        self.ringRate = writeFmt.sampleRate
+        self.nextExpectedHostTime = nil
         self.resampleScratch = UnsafeMutablePointer<Float>.allocate(capacity: resampleCapacity)
         let newResampler = RealtimeResampler(outputRate: writeFmt.sampleRate)
         newResampler.reset(inputRate: built.tapFormat.sampleRate)
@@ -246,6 +264,8 @@ final class SystemAudioTap {
             self.ring = nil
             self.scratch?.deallocate()
             self.scratch = nil
+            self.silence?.deallocate()
+            self.silence = nil
             self.resampleScratch?.deallocate()
             self.resampleScratch = nil
             self.resampler = nil
@@ -305,6 +325,8 @@ final class SystemAudioTap {
         ring = nil
         scratch?.deallocate()
         scratch = nil
+        silence?.deallocate()
+        silence = nil
         resampleScratch?.deallocate()
         resampleScratch = nil
         resampler = nil
@@ -348,7 +370,7 @@ final class SystemAudioTap {
         // --- 2. Default system output device + its UID (the aggregate's master clock). ---
         let outputDevice: AudioObjectID
         do {
-            outputDevice = try Self.defaultSystemOutputDevice()
+            outputDevice = try self.outputDevice()
         } catch {
             AudioHardwareDestroyProcessTap(newTapID)
             self.tapID = kAudioObjectUnknown
@@ -402,7 +424,8 @@ final class SystemAudioTap {
         // --- 4. Read the tap's actual stream format. ---
         let format: AVAudioFormat
         do {
-            format = try Self.tapStreamFormat(newTapID)
+            format = try Self.tapStreamFormat(newTapID, deliveredAt: Self.nominalSampleRate(newAggregateID))
+            deliveredRate.store(format.sampleRate.bitPattern, ordering: .relaxed)
         } catch {
             AudioHardwareDestroyAggregateDevice(newAggregateID)
             self.aggregateID = kAudioObjectUnknown
@@ -410,6 +433,8 @@ final class SystemAudioTap {
             self.tapID = kAudioObjectUnknown
             throw error
         }
+        listenForRateChangesLocked(on: newAggregateID)
+        adoptDeliveredRate(of: newAggregateID)
 
         return BuildResult(tapFormat: format)
     }
@@ -429,9 +454,11 @@ final class SystemAudioTap {
         // the proc down (synchronously) before releasing, so a strong capture is safe and avoids
         // per-callback retain traffic.
         var newProcID: AudioDeviceIOProcID?
+        let tapBuffers = AudioBufferList.allocate(maximumBuffers: tapFmt.isInterleaved ? 1 : Int(tapFmt.channelCount))
+        self.tapBuffers = tapBuffers
         let ioBlock: AudioDeviceIOBlock = { [weak self] _, inInputData, inInputTime, _, _ in
-            guard let self else { return }
-            self.handleIO(inputData: inInputData, inputTime: inInputTime, tapFormat: tapFmt)
+            guard let self, let tapData = Self.selectTapBuffers(from: inInputData, into: tapBuffers) else { return }
+            self.handleIO(inputData: tapData, inputTime: inInputTime, tapFormat: tapFmt)
         }
 
         let createStatus = AudioDeviceCreateIOProcIDWithBlock(
@@ -458,6 +485,11 @@ final class SystemAudioTap {
             AudioDeviceDestroyIOProcID(aggregateID, procID)
         }
         ioProcID = nil
+        if let tapBuffers {
+            free(tapBuffers.unsafeMutablePointer)
+            self.tapBuffers = nil
+        }
+        stopListeningForRateChangesLocked()
 
         if aggregateID != kAudioObjectUnknown {
             AudioHardwareDestroyAggregateDevice(aggregateID)
@@ -511,7 +543,14 @@ final class SystemAudioTap {
 
         // --- Honor pause gate (meters keep updating above; only the write is gated). ---
         if paused.withLock({ $0 }) {
+            nextExpectedHostTime = nil
             return
+        }
+
+        let deliveredRate = Double(bitPattern: self.deliveredRate.load(ordering: .relaxed))
+        let inputRate = deliveredRate > 0 ? deliveredRate : tapFormat.sampleRate
+        if let resampler = self.resampler, resampler.inputRate != inputRate {
+            resampler.reset(inputRate: inputRate)
         }
 
         // --- Downmix to mono and enqueue for the writer thread. ---
@@ -528,6 +567,16 @@ final class SystemAudioTap {
         if firstHostTime == nil {
             firstHostTime = inputTime.pointee.mHostTime
         }
+
+        let hostTime = inputTime.pointee.mHostTime
+        if let expected = nextExpectedHostTime, hostTime > expected, ringRate > 0,
+           let silence, writingEnabled.withLock({ $0 }) {
+            let gapSeconds = Double(Self.hostTimeToNanos(hostTime - expected)) / 1_000_000_000
+            if gapSeconds > Self.paddedGapSeconds {
+                Self.enqueueSilence(frames: Int(min(gapSeconds, MicCapture.longestPaddedGapSeconds) * ringRate), into: ring, from: silence, chunk: scratchCapacity)
+            }
+        }
+        nextExpectedHostTime = hostTime &+ Self.nanosToHostTime(UInt64(Double(frameCount) / inputRate * 1_000_000_000))
 
         let resampler = self.resampler
         let passThrough = resampler?.isPassThrough ?? true
@@ -576,6 +625,26 @@ final class SystemAudioTap {
         }
     }
 
+    static let paddedGapSeconds = 0.25
+
+    static func enqueueSilence(frames: Int, into ring: FloatRingBuffer, from silence: UnsafePointer<Float>, chunk: Int) {
+        var remaining = frames
+        while remaining > 0 {
+            let n = min(chunk, remaining, ring.freeFrames)
+            guard n > 0, ring.write(silence, count: n) else {
+                ring.recordLoss(remaining)
+                return
+            }
+            remaining -= n
+        }
+    }
+
+    private static func nanosToHostTime(_ nanos: UInt64) -> UInt64 {
+        let tb = timebase
+        return nanos / UInt64(tb.numer) * UInt64(tb.denom)
+            + (nanos % UInt64(tb.numer)) * UInt64(tb.denom) / UInt64(tb.numer)
+    }
+
     static func downmixChunk(
         channelData: UnsafePointer<UnsafeMutablePointer<Float>>,
         channelCount: Int,
@@ -605,30 +674,33 @@ final class SystemAudioTap {
                 frameCapacity: AVAudioFrameCount(chunkFrames)
             ), let dst = buffer.floatChannelData?[0] else { return }
 
-            var reportedOverrun = false
+            let drain = CaptureRingDrain(ring: ring, sampleRate: writeFormat.sampleRate, chunk: dst, chunkFrames: chunkFrames)
             while true {
-                if ring.totalDropped > 0, !reportedOverrun {
-                    reportedOverrun = true
-                    self?.onFatalError?(LiveStopError(reason: .desktopRingOverflow, detail: nil))
-                }
                 let stopRequested = self?.writerShouldStop.withLock { $0 } ?? true
-                let n = ring.read(into: dst, maxCount: chunkFrames)
-                if n > 0 {
-                    defer { AudioMemory.erase(dst, count: n) }
-                    buffer.frameLength = AVAudioFrameCount(n)
-                    let persisting = self?.writingEnabled.withLock { $0 } ?? false
-                    do {
-                        if persisting, let file {
-                            try file.write(from: buffer)
+                let persisting = file != nil && (self?.writingEnabled.withLock { $0 } ?? false)
+                let report: CaptureRingDrain.Report
+                do {
+                    report = try drain.drainOnce(
+                        persisting: persisting,
+                        persist: { frames in
+                            buffer.frameLength = AVAudioFrameCount(frames)
+                            try file?.write(from: buffer)
+                        },
+                        forward: { samples, frames in
+                            self?.onSamples?(samples, frames, writeFormat.sampleRate)
                         }
-                        self?.capturedFrames += AVAudioFramePosition(n)
-                        self?.onSamples?(dst, n, writeFormat.sampleRate)
-                    } catch {
-                        self?.onFatalError?(error)
-                    }
-                } else if stopRequested {
-                    break               // empty AND asked to stop -> fully drained
-                } else {
+                    )
+                } catch {
+                    self?.writingEnabled.withLock { $0 = false }
+                    self?.onCaptureError?(error)
+                    continue
+                }
+                self?.capturedFrames += AVAudioFramePosition(report.drainedFrames + report.paddedFrames)
+                if let gap = report.gap {
+                    self?.onGap?(gap, writeFormat.sampleRate)
+                }
+                if report.drainedFrames == 0 && report.paddedFrames == 0 {
+                    if stopRequested { break }
                     usleep(5_000)
                 }
             }
@@ -673,8 +745,10 @@ final class SystemAudioTap {
         lock.lock()
         let isRunning = started && !rebuilding
         let outDevice = lock_currentOutputDeviceLocked()
+        let aggregate = aggregateID
         lock.unlock()
         guard isRunning else { return }
+        adoptDeliveredRate(of: aggregate)
 
         // Only rebuild if the system output device is actually doing something — otherwise silence
         // is legitimately silence and a rebuild would be pointless churn.
@@ -686,6 +760,7 @@ final class SystemAudioTap {
         let elapsedSeconds = Double(elapsedNanos) / 1_000_000_000.0
 
         if elapsedSeconds >= watchdogSilenceThreshold {
+            Self.log.notice("desktop tap silent for \(elapsedSeconds, format: .fixed(precision: 1), privacy: .public) s while the output device is active; rebuilding")
             rebuildTapAndAggregate()
         }
     }
@@ -693,7 +768,7 @@ final class SystemAudioTap {
     /// Read the current default output device (caller holds `lock`; just a convenience wrapper that
     /// swallows errors so the watchdog stays quiet).
     private func lock_currentOutputDeviceLocked() -> AudioObjectID? {
-        return try? Self.defaultSystemOutputDevice()
+        return try? outputDevice()
     }
 
     /// Tear down and rebuild BOTH the tap and the aggregate, reinstall the IOProc, and keep writing
@@ -735,16 +810,14 @@ final class SystemAudioTap {
                         "desktop tap rebuilt at \(built.tapFormat.sampleRate, privacy: .public) Hz (was \(previousRate ?? 0, privacy: .public) Hz); resampling to the recording's \(canonical, privacy: .public) Hz"
                     )
                 } else {
-                    Self.log.info("desktop tap rebuilt at \(canonical, privacy: .public) Hz (unchanged)")
+                    Self.log.notice("desktop tap rebuilt at \(canonical, privacy: .public) Hz (unchanged)")
                 }
             }
             try installIOProcAndStartLocked()
         } catch {
             rebuilding = false
             lock.unlock()
-            // Rebuild failed: this is fatal for the desktop stream. Surface it; the mic recording
-            // and raw desktop-so-far file remain intact.
-            onFatalError?(error)
+            onCaptureError?(error)
             return
         }
 
@@ -795,8 +868,61 @@ final class SystemAudioTap {
         return uid as String
     }
 
+    static func selectTapBuffers(
+        from input: UnsafePointer<AudioBufferList>,
+        into tapBuffers: UnsafeMutableAudioBufferListPointer
+    ) -> UnsafePointer<AudioBufferList>? {
+        let all = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
+        let wanted = tapBuffers.count
+        guard wanted > 0, all.count >= wanted else { return nil }
+        if all.count == wanted { return input }
+        for index in 0..<wanted {
+            tapBuffers[index] = all[all.count - wanted + index]
+        }
+        return UnsafePointer(tapBuffers.unsafePointer)
+    }
+
+    private static let nominalSampleRateAddress = AudioObjectPropertyAddress(
+        mSelector: kAudioDevicePropertyNominalSampleRate,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain
+    )
+
+    private static func nominalSampleRate(_ deviceID: AudioObjectID) -> Double? {
+        var address = nominalSampleRateAddress
+        var rate: Float64 = 0
+        var size = UInt32(MemoryLayout<Float64>.size)
+        guard AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &rate) == noErr, rate > 0 else { return nil }
+        return rate
+    }
+
+    private func listenForRateChangesLocked(on aggregate: AudioObjectID) {
+        var address = Self.nominalSampleRateAddress
+        let listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            self?.adoptDeliveredRate(of: aggregate)
+        }
+        if AudioObjectAddPropertyListenerBlock(aggregate, &address, watchdogQueue, listener) == noErr {
+            rateListener = listener
+        }
+    }
+
+    private func stopListeningForRateChangesLocked() {
+        guard let rateListener, aggregateID != kAudioObjectUnknown else { return }
+        var address = Self.nominalSampleRateAddress
+        AudioObjectRemovePropertyListenerBlock(aggregateID, &address, watchdogQueue, rateListener)
+        self.rateListener = nil
+    }
+
+    private func adoptDeliveredRate(of aggregate: AudioObjectID) {
+        guard aggregate != kAudioObjectUnknown, let rate = Self.nominalSampleRate(aggregate) else { return }
+        let previous = deliveredRate.exchange(rate.bitPattern, ordering: .relaxed)
+        if previous != rate.bitPattern {
+            Self.log.notice("desktop output now runs at \(rate, privacy: .public) Hz (was \(Double(bitPattern: previous), privacy: .public) Hz); resampling to the recording's rate")
+        }
+    }
+
     /// Read `kAudioTapPropertyFormat` ('tfmt') and build an `AVAudioFormat`.
-    private static func tapStreamFormat(_ tapID: AudioObjectID) throws -> AVAudioFormat {
+    private static func tapStreamFormat(_ tapID: AudioObjectID, deliveredAt deliveredRate: Double?) throws -> AVAudioFormat {
         var address = AudioObjectPropertyAddress(
             mSelector: kAudioTapPropertyFormat,
             mScope: kAudioObjectPropertyScopeGlobal,
@@ -808,6 +934,7 @@ final class SystemAudioTap {
         guard status == noErr else {
             throw TapError.readTapFormatFailed(status)
         }
+        if let deliveredRate { asbd.mSampleRate = deliveredRate }
         guard asbd.mSampleRate > 0, asbd.mChannelsPerFrame > 0,
               let format = AVAudioFormat(streamDescription: &asbd) else {
             throw TapError.invalidTapFormat

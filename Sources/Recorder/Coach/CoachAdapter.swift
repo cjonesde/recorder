@@ -30,6 +30,7 @@ final class CoachPump: @unchecked Sendable {
 
     let folder: URL
     var onHUD: (@Sendable (CoachHUDState) -> Void)?
+    var onMonitor: (@Sendable (CoachMonitor) -> Void)?
     var onTraining: (@Sendable (TrainingSnapshot) -> Void)?
     private(set) var trainingResult: TrainingResult?
     private var pumpCount = 0
@@ -45,6 +46,7 @@ final class CoachPump: @unchecked Sendable {
     private var timer: DispatchSourceTimer?
     private var log: FileHandle?
     private var lastHUD: CoachHUDState?
+    private var monitor = CoachMonitor()
     private var stopped = false
     private var retainsAudio: Bool
     private var chunk = [Float](repeating: 0, count: 4096)
@@ -152,6 +154,7 @@ final class CoachPump: @unchecked Sendable {
         let output = coach.advance()
         for event in output.events { write(event) }
         for request in output.clips { writeClip(request) }
+        if monitor.absorb(output.events) { onMonitor?(monitor) }
         if output.hud != lastHUD {
             lastHUD = output.hud
             onHUD?(output.hud)
@@ -254,6 +257,9 @@ final class CoachController {
     private(set) var isActive = false
     private(set) var isPaused = false
     private(set) var preset: CoachPreset = .presentation
+    private(set) var promoted: Set<DetectorID> = []
+    private(set) var monitor = CoachMonitor()
+    private(set) var showsChecks = false
     private(set) var hiddenForSession = false
     private(set) var training: TrainingSnapshot?
     private(set) var plan: TrainingPlan?
@@ -310,7 +316,7 @@ final class CoachController {
             config.preset = CoachPreset.pick(attendeeCount: attendeeCount)
             config.promoted = Preferences.coachPromoted
             config.withholding = Preferences.coachWithholding
-            config.cueOffSession = CuePolicy.isCueOffSession(index: store.nextSessionIndex())
+            config.cueOffSession = CuePolicy.isCueOffSession(index: store.nextSessionIndex(), withholding: config.withholding)
             config.showsClarity = Preferences.coachShowsClarity
         }
         let pump = CoachPump(folder: folder, config: config, retainsAudio: retainsAudio)
@@ -318,6 +324,12 @@ final class CoachController {
             Task { @MainActor in
                 guard let self, let pump, self.pump === pump else { return }
                 self.hud = state
+            }
+        }
+        pump.onMonitor = { [weak self, weak pump] monitor in
+            Task { @MainActor in
+                guard let self, let pump, self.pump === pump else { return }
+                self.monitor = monitor
             }
         }
         pump.onTraining = { [weak self, weak pump] snapshot in
@@ -335,6 +347,8 @@ final class CoachController {
         self.lines = engine == nil ? nil : lines
         seenLines = []
         preset = config.preset
+        promoted = config.promoted
+        monitor = CoachMonitor()
         hud = .idle(config.preset)
         isPaused = false
         hiddenForSession = false
@@ -395,6 +409,11 @@ final class CoachController {
 
     func audioRetentionChanged(retains: Bool) {
         pump?.audioRetentionChanged(retains: retains)
+    }
+
+    func toggleChecks() {
+        showsChecks.toggle()
+        CoachHUDPanel.shared.setExpanded(showsChecks)
     }
 
     func hideForSession() {

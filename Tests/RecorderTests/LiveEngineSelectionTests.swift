@@ -16,6 +16,8 @@ class FakeLiveEngine: LiveSpeechEngine {
     var labelSpeakers = true
     var onFailure: (() -> Void)?
     var onPrepare: (() -> Void)?
+    var nextPrepareError: Error?
+    var submittedThrough: Double = 0
     nonisolated let inbox = StreamingAudioInput()
 
     let prepareError: Error?
@@ -25,6 +27,7 @@ class FakeLiveEngine: LiveSpeechEngine {
     let endSessionDelay: Duration?
     let endSessionStopReason: LiveStopReason?
     private(set) var prepareCalls = 0
+    private(set) var preparedLanguages: [String] = []
     private(set) var startSessionCalls = 0
     private(set) var unloadCalls = 0
     private(set) var capturedErrors: [Error] = []
@@ -45,9 +48,14 @@ class FakeLiveEngine: LiveSpeechEngine {
 
     func prepare(language: String, progress: @escaping @Sendable (Double?) -> Void) async throws -> PreparationInfo {
         prepareCalls += 1
+        preparedLanguages.append(language)
         onPrepare?()
         if let prepareDelay { try await Task.sleep(for: prepareDelay) }
         if let prepareError { throw prepareError }
+        if let nextPrepareError {
+            self.nextPrepareError = nil
+            throw nextPrepareError
+        }
         let firstLoad = !isLoaded
         isLoaded = true
         return PreparationInfo(loadSeconds: 0, firstLoad: firstLoad, modelBytesOnDisk: nil, computeUnits: "fake")
@@ -81,7 +89,7 @@ class FakeLiveEngine: LiveSpeechEngine {
     }
 
     func diagnostics() -> EngineDiagnostics {
-        EngineDiagnostics(submittedThroughSeconds: 0, latestProvisionalEnd: nil, latestFinalEnd: nil,
+        EngineDiagnostics(submittedThroughSeconds: submittedThrough, latestProvisionalEnd: nil, latestFinalEnd: nil,
                           heldAudioSeconds: nil, heldAudioQuality: .unknown, rows: [])
     }
 
