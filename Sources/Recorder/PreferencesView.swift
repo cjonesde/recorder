@@ -311,6 +311,8 @@ private struct SpeakerPreferences: View {
 
 private struct CoachPreferences: View {
     @Environment(RecorderModel.self) private var model
+    @AppStorage("coachShowsClarity") private var showsClarity = true
+    @AppStorage("trainingKeepsAudio") private var trainingKeepsAudio = true
 
     var body: some View {
         @Bindable var model = model
@@ -318,6 +320,20 @@ private struct CoachPreferences: View {
             Section {
                 Toggle("Show the voice coach during recordings", isOn: $model.coachEnabled)
                 Text("A small bar under the camera shows your energy and lights a tortoise when you speak faster than your usual pace. It only listens to your voice while the other side is quiet. Other checks run in the background and only appear once your labels show they are right nine times in ten.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Toggle("Show clarity as a thin line under the energy bar", isOn: $showsClarity)
+                Text("Clarity is how far your syllables stand apart and how strong your consonants are, against your own usual. The line appears once the app knows your usual: after the voice check in Training, or after three recordings with two minutes of your speech.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Training") {
+                Button("Open Training…") {
+                    TrainingWindow.shared.show(model: model)
+                }
+                Toggle("Keep the audio of training takes", isOn: $trainingKeepsAudio)
+                Text("Practice a presentation, a talk on stage or a meeting answer with live feedback, and drill articulation and English sounds. Takes are saved like recordings, with a title that starts with Training. Kept audio lets you listen to flagged moments afterwards.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

@@ -13,6 +13,7 @@ public enum CuePolicy {
     }
 
     public static func decide(_ detector: DetectorID, config: CoachConfig, random: inout some RandomNumberGenerator) -> (shown: Bool, note: String) {
+        guard config.training == nil else { return (detector.isPromotable, detector.isPromotable ? "training" : "shadow") }
         guard config.isPromoted(detector) else { return (false, "shadow") }
         guard !config.cueOffSession else { return (false, "cue-off session") }
         guard config.withholding else { return (true, "shown") }

@@ -41,6 +41,10 @@ public struct CoachConfig: Sendable, Equatable {
     public var transcriptCues = false
     public var baselineRate: Double?
     public var baselineLevelDB: Double?
+    public var baselineClarity: ClarityLevels?
+    public var clarityCalibration: ClarityCalibration?
+    public var showsClarity = false
+    public var training: TrainingPlan?
     public var tuning: CoachTuning = .default
 
     public init(language: String) {

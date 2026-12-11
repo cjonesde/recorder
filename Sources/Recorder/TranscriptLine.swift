@@ -11,6 +11,7 @@ struct TranscriptLine: Identifiable, Equatable {
     let text: String
     let speaker: String?
     var end: TimeInterval? = nil
+    var words: [TranscriptWord] = []
 
     var markdown: String {
         let prefix = speaker.map { "**\($0)**: " } ?? ""
@@ -27,4 +28,10 @@ struct TranscriptLine: Identifiable, Equatable {
         }
         return String(format: "%02d:%02d", minutes, seconds)
     }
+}
+
+struct TranscriptWord: Equatable {
+    let text: String
+    let start: TimeInterval
+    let end: TimeInterval
 }

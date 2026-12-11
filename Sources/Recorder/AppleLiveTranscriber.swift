@@ -19,12 +19,12 @@ struct StreamingTranscript {
 
     var hypothesis: String { provisional.sorted { $0.start < $1.start }.map(\.text).joined(separator: " ") }
 
-    mutating func update(text: String, start: TimeInterval, end: TimeInterval, final: Bool, speaker: String?) {
+    mutating func update(text: String, start: TimeInterval, end: TimeInterval, final: Bool, speaker: String?, words: [TranscriptWord] = []) {
         guard start.isFinite, end.isFinite, end >= start, end > finalEnd else { return }
         provisional.removeAll { $0.start < end && $0.end > start || $0.start == start }
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if final {
-            if !text.isEmpty { lines.append(TranscriptLine(time: max(0, start), text: text, speaker: speaker, end: end)) }
+            if !text.isEmpty { lines.append(TranscriptLine(time: max(0, start), text: text, speaker: speaker, end: end, words: words)) }
             finalEnd = end
             provisional.removeAll { $0.end <= end }
         } else if !text.isEmpty {
@@ -179,7 +179,8 @@ final class AppleLiveTranscriber: LiveSpeechEngine {
                     let start = CMTimeGetSeconds(result.range.start)
                     let end = CMTimeGetSeconds(CMTimeRangeGetEnd(result.range))
                     self.text.update(text: String(result.text.characters), start: start, end: end,
-                                     final: result.isFinal, speaker: self.speaker(start: start, end: end))
+                                     final: result.isFinal, speaker: self.speaker(start: start, end: end),
+                                     words: result.isFinal ? Self.words(in: result.text) : [])
                     self.revision += 1
                 }
             } catch {
@@ -244,6 +245,15 @@ final class AppleLiveTranscriber: LiveSpeechEngine {
         queued.reset(rate: 0)
         isSessionActive = false
         return LiveSessionResult(lines: confirmedLines, complete: failureMessage == nil, stopReason: stopReason)
+    }
+
+    nonisolated static func words(in text: AttributedString) -> [TranscriptWord] {
+        text.runs.compactMap { run in
+            guard let range = run.audioTimeRange else { return nil }
+            let word = String(text[run.range].characters).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !word.isEmpty, range.start.isNumeric, range.duration.isNumeric else { return nil }
+            return TranscriptWord(text: word, start: CMTimeGetSeconds(range.start), end: CMTimeGetSeconds(CMTimeRangeGetEnd(range)))
+        }
     }
 
     func captureFailed(_ error: Error) { fail(error, generation: generation) }

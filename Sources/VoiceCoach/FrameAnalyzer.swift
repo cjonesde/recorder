@@ -3,6 +3,7 @@ import Foundation
 struct LevelFrame: Equatable {
     let index: Int
     let db: Double
+    var highDB = FrameAnalyzer.floorDB
 }
 
 struct FrameAnalyzer {

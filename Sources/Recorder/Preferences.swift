@@ -26,6 +26,9 @@ enum Preferences {
         static let coachPromoted       = "coachPromoted"
         static let coachSessionCount   = "coachSessionCount"
         static let coachHUDOrigin      = "coachHUDOrigin"
+        static let coachShowsClarity   = "coachShowsClarity"
+        static let trainingKeepsAudio  = "trainingKeepsAudio"
+        static let trainingLanguage    = "trainingLanguage"
     }
 
     /// Seconds of two-channel silence before a recording auto-stops. Default 300 (5 min).
@@ -132,6 +135,21 @@ enum Preferences {
     static var coachSessionCount: Int {
         get { defaults.integer(forKey: Key.coachSessionCount) }
         set { defaults.set(newValue, forKey: Key.coachSessionCount) }
+    }
+
+    static var coachShowsClarity: Bool {
+        get { defaults.object(forKey: Key.coachShowsClarity) == nil ? true : defaults.bool(forKey: Key.coachShowsClarity) }
+        set { defaults.set(newValue, forKey: Key.coachShowsClarity) }
+    }
+
+    static var trainingKeepsAudio: Bool {
+        get { defaults.object(forKey: Key.trainingKeepsAudio) == nil ? true : defaults.bool(forKey: Key.trainingKeepsAudio) }
+        set { defaults.set(newValue, forKey: Key.trainingKeepsAudio) }
+    }
+
+    static var trainingLanguage: String {
+        get { TranscriptionLanguage.selection(for: defaults.string(forKey: Key.trainingLanguage) ?? "en-US") }
+        set { defaults.set(newValue, forKey: Key.trainingLanguage) }
     }
 
     static var coachHUDOrigin: CGPoint? {

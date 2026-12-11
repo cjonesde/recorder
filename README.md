@@ -115,6 +115,10 @@ shows no text, only colour and shape:
 - **Bar:** your energy, meaning your speaking level against your own usual level. It turns from
   dull gray to warm orange as you speak with more energy.
 - **Tortoise:** lights for four seconds when you speak noticeably faster than your usual pace.
+- **Thin line under the bar:** your clarity, meaning how far your syllables stand apart and how
+  strong your consonants are, against your own usual. It appears once the app knows your usual:
+  after the voice check in Training, or after three recordings with two minutes of your speech.
+  Switch it off under Settings > Coach.
 
 Right-click the bar to pick a preset (Presentation, 1on1, Group) or hide it until the next
 recording. The preset starts from the calendar: no meeting or 8 and more attendees means
@@ -131,11 +135,25 @@ energy down.
 
 **Everything except pace and energy runs silently at first.** "So" at the start of your
 sentences (English "so", German "so" and "also", Apple engine only), rising statement endings,
-trailing endings, raised pitch and level, talk share and interruptions are all measured and
-logged, but stay off the bar. A check can join the bar only after you labelled at least 20 of
+trailing endings, raised pitch and level, talk share, interruptions, mumbling, flat pitch,
+talking without a pause and `th` with a hiss are all measured and logged, but stay off the bar. A check can join the bar only after you labelled at least 20 of
 its moments and at least 90% were right. Raised pitch and level never joins the bar. Talk share
 is the exception: it is a measurement, not an alarm, so it has no moments to label, and you can
 show it as a ring around the dot whenever you like.
+
+**Clarity, pitch, pauses and `th`.** Four checks cover articulation and English accent:
+
+- **Mumbling** (mouth glyph): clarity stays far under your usual for five seconds. Clarity
+  combines two acoustic values. Syllable contrast is how deep the low part of the spectrum dips
+  between two syllables. Consonant strength is how loud your strongest hiss and burst sounds are
+  against your vowels.
+- **Flat pitch** (wave glyph): your pitch moves less than 3 semitones for eight seconds.
+- **Talking without a pause** (pause glyph): no half-second break for 15 seconds, 20 in a 1on1.
+- **`th` with a hiss** (globe glyph): English and the Apple engine only. For each word that
+  starts with `th`, the coach looks at the 180 ms around the word start. A hiss there that is as
+  strong as your own `s` means the `th` came out as `s` or `z`. Words after a word that ends in a
+  hiss are skipped, and so are words while the other side is audible. The cue needs 3 of the last
+  10 scored words to slip. Other replacements (`t`, `d`, `f`) are not detected.
 
 **Half of the cues are skipped on purpose.** Each time a cue would light, a coin flip decides
 whether it shows. Some calls show no cues at all, more often as the weeks go on (every 5th of
@@ -174,6 +192,93 @@ What it writes, all next to the recording:
 - `coach-labels.json`: your Right / False alarm labels.
 
 The baseline lives in `~/Library/Application Support/Recorder/coach-baseline.json`.
+
+## Training
+
+A practice room for your own voice, with live feedback. Open it with **Training** in the panel
+or under Settings > Coach. A take is a normal recording whose title starts with `Training`, so
+it uses the same capture, the same own-voice gate and the same files as a call. Training always
+uses the Apple engine, because the drills need the recognized words and their timings.
+
+The call bar shows colour and shape only, because you look at people. The training window shows
+text and numbers, because you look at the window:
+
+- **One instruction at a time.** A large line names the one thing to change: Slower, Pause, More
+  energy, Crisp consonants, Move your pitch, Land the sentence, Carry the last word, Start
+  without "so", or th. It appears after three seconds outside the target, stays at least four
+  seconds, and is followed by three quiet seconds. Only the measures in focus can raise it.
+- **Gauges** for every measure of the scenario: the current value, the target range as a green
+  band, and the share of your speaking time inside the range.
+- **Voice ribbon:** your pitch and level over the last eight seconds, and one arrow per sentence
+  ending (falling, level, rising, or dropped away).
+- **What the recognizer hears,** word by word. In a drill or with your own script, each expected
+  word turns green when it is heard, red when the other word of a pair is heard, and orange when
+  something else is heard.
+
+### Run the voice check first
+
+Three readings of one short passage, about a minute in total: normal, mumbled on purpose, and
+over-articulated. The first reading gives training your usual pace and level on this
+microphone. The other two calibrate the clarity meter to you. If mumbled and crisp do not differ
+by at least 2 dB in either value on this microphone, the window says so, and clarity falls back
+to your usual level. Without the voice check, pace is compared with a default of 4.8 syllables
+per second, and energy and clarity start after 30 seconds of speech.
+
+### Scenarios
+
+Each scenario sets target ranges and the measures in focus. Pace is a share of your usual pace,
+energy is the 0 to 100% scale of the bar, and the longest run is the time without a half-second
+break. English takes add the `th` check.
+
+| Scenario | Time | Pace | Energy | Pitch span | Longest run | In focus |
+| --- | --- | --- | --- | --- | --- | --- |
+| Presentation | 2:00 | 85 to 105% | at least 60% | at least 5 st | 12 s | pace, pauses, endings |
+| Talk on stage | 1:30 | 75 to 95% | at least 75% | at least 6.5 st | 10 s | energy, pauses, last words, melody |
+| Speaking up in a meeting | 0:45 | 90 to 115% | at least 50% | | 15 s | "so" starts, endings, clarity |
+| Questions and answers | 1:00 | 85 to 110% | at least 50% | | 15 s | pace, endings, "so" starts |
+| Pitch and introduction | 1:00 | 90 to 110% | at least 65% | at least 5.5 st | | energy, endings, pace |
+| Podcast and interview | 2:00 | 90 to 115% | at least 50% | at least 6 st | 18 s | melody, clarity, "so" starts |
+
+Every scenario has prompts in English and German, or takes your own script. In the meeting,
+questions and podcast scenarios the prompt is a question that the Mac reads aloud when the take
+starts. It counts as the other side, so your answer is scored from the moment the voice stops.
+
+After a take, the window shows the share of time in range per measure and names one thing for
+the next take: the measure with the lowest share. **Again, only this** repeats the scenario with
+that single measure in focus. After two takes with meters, the window suggests a **blind take**:
+the meters stay hidden until you stop, which shows whether the skill holds without them.
+
+### Drills
+
+- **Tongue twisters** (English and German): each line twice, first slow and exaggerated, then at
+  speaking pace, with the clarity meter in focus.
+- **English sounds:** `th`, `w` and `v`, voiced endings (bad, bat), bad and bed, ship and sheep,
+  work and walk, cut and cat, `j` and `ch`, `s` and `z`. A session is six word pairs, each as
+  two words and as "I said X, not Y", plus sentences loaded with the sound. A word counts when
+  the recognizer hears the word that you meant. If it hears the other word of the pair, that is
+  a slip. Slipped words go into your deck and lead the following sessions until you got each
+  right three times.
+
+The speaker button reads a line with the system voice.
+
+### Files and limits of training
+
+A take writes `training.json` next to its `coach.jsonl`: the plan, the score per measure, the
+slipped words and the drill result. Unlike `coach.jsonl`, it contains words that you said. Takes
+keep their audio by default so that you can listen to flagged moments in **Review flagged
+moments**; switch this off under Settings > Coach. History, deck and voice check live in
+`~/Library/Application Support/Recorder/` as `training-history.json`, `training-deck.json` and
+`training-profiles.json`. Training takes never change the call baseline.
+
+- Every target range and threshold is a first guess, to be tuned on real takes.
+- The pair drills judge you through the Apple recognizer. It uses context, so it can hear the
+  right word when you said the wrong one, and the reverse. Treat a slip as a prompt to listen
+  to the clip, not as a verdict.
+- Clarity is two acoustic values, not a measure of how well people understand you.
+- The `th` check needs the word timings of the Apple engine to line up with the microphone
+  audio within about 50 ms. The coach shifts the timings by the time the transcript runs ahead
+  of the microphone, but the result is untested on real audio.
+- The window does not judge content, structure or filler words other than "so".
 
 Not settled yet: whether an own-voice baseline counts as a biometric profile, whether acoustic
 self-feedback falls under the EU AI Act's workplace emotion rules (Art. 5(1)(f)), and what notice
@@ -229,6 +334,7 @@ debug.json       numbers and events only, written while Show debug info is on
 coach.jsonl      voice coach events, written while the voice coach is on
 coach-clips/     voice coach clips of your own voice (audio-retaining modes)
 coach-labels.json  your labels for those clips
+training.json    plan, scores and slipped words of a training take
 ```
 
 In transcript-only mode, the folder contains only the transcript files (and `debug.json`
@@ -319,8 +425,9 @@ for how many seconds it was lit.
 | `LocalTranscriptionEngine` | Resident live engine selection and optional saved-file Whisper/SpeakerKit |
 | `DiagnosticsRecorder`, `DebugReport` | Debug drawer data and `debug.json` |
 | `StereoMixer` | Align and combine retained channel files |
-| `VoiceCoach` (target) | Dependency-free coach core: gate, detectors, cue policy, event log, clip planning |
+| `VoiceCoach` (target) | Dependency-free coach core: gate, detectors, cue policy, event log, clip planning, training plans, drills and scoring |
 | `CoachAdapter`, `CoachHUDPanel`, `CoachReviewWindow` | Recorder glue for the coach: sample relay, log and clip files, floating bar, labelling |
+| `TrainingWindow`, `TrainingStore` | Training window (scenarios, drills, voice check, progress) and its history, deck and profiles |
 | `coach-replay` (target) | Runs the coach core over a finished recording for threshold checks |
 | `TranscriptDocument` | JSON source document and rendered Markdown |
 | `SpeakerProfileStore`, `SpeakerNaming` | Voice profiles, pending voiceprints, and speaker renaming |

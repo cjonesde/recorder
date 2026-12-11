@@ -169,8 +169,7 @@ final class CoachAdapterTests: XCTestCase {
         push(pump, mic: audio.mic, desktop: audio.desktop)
         _ = pump.stop()
         let trigger = try XCTUnwrap(try events().first { $0.kind == .trigger })
-        let clip = try XCTUnwrap(clipFiles().first)
-        XCTAssertEqual(clip.deletingPathExtension().lastPathComponent, trigger.id)
+        let clip = try XCTUnwrap(clipFiles().first { $0.deletingPathExtension().lastPathComponent == trigger.id })
         let file = try AVAudioFile(forReading: clip)
         let seconds = Double(file.length) / file.fileFormat.sampleRate
         XCTAssertEqual(seconds, 8, accuracy: 0.1)
