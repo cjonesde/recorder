@@ -22,6 +22,45 @@ final class CoachMonitorTests: XCTestCase {
         XCTAssertEqual(lines.first?.detector, .pace)
     }
 
+    func testTrainingChecksReadAgainstTheirLimits() throws {
+        var monitor = CoachMonitor()
+        _ = monitor.absorb([
+            sample(.clarity, at: 120, ["contrastDB": 9, "crispDB": 12, "clarity": 0.18]),
+            sample(.melody, at: 120, ["spanST": 2.4]),
+            sample(.runOn, at: 120, ["runSeconds": 12.4, "pausesPerMinute": 9]),
+            sample(.accent, at: 120, ["thWords": 6, "thSlips": 2, "unscored": 1, "rate": 0.33]),
+        ])
+        let lines = CoachCheckLine.lines(monitor: monitor, preset: .oneOnOne, promoted: [.pace])
+        XCTAssertEqual(try line(.clarity, in: lines).reading, "Clarity 18%")
+        XCTAssertEqual(try line(.clarity, in: lines).limit, "Flags at 20% or less for 5 s")
+        XCTAssertEqual(try line(.melody, in: lines).reading, "Pitch span 2.4 st")
+        XCTAssertEqual(try line(.melody, in: lines).limit, "Flags under 3 st for 8 s")
+        XCTAssertEqual(try line(.runOn, in: lines).reading, "Talking for 12 s without a pause")
+        XCTAssertEqual(try line(.runOn, in: lines).limit, "Flags at 20 s without a 0.5 s pause")
+        XCTAssertEqual(try line(.accent, in: lines).reading, "2 of 6 th words sounded like s")
+        XCTAssertEqual(try line(.accent, in: lines).limit, "Flags at 30% of the last 10 th words")
+        XCTAssertEqual(try line(.accent, in: lines).status, "Logged only")
+        XCTAssertEqual(try line(.accent, in: lines).flags, 0)
+    }
+
+    func testTrainingChecksBeforeTheyCanMeasure() throws {
+        var monitor = CoachMonitor()
+        _ = monitor.absorb([
+            sample(.clarity, at: 30, ["contrastDB": 9]),
+            sample(.melody, at: 30, [:]),
+            sample(.runOn, at: 30, ["runSeconds": 0, "pausesPerMinute": 7.6]),
+            sample(.accent, at: 30, ["thWords": 0, "thSlips": 0, "unscored": 0], note: "inactive"),
+        ])
+        let lines = CoachCheckLine.lines(monitor: monitor, preset: .presentation, promoted: [.pace])
+        XCTAssertEqual(try line(.clarity, in: lines).reading, "Learning your usual articulation")
+        XCTAssertEqual(try line(.melody, in: lines).reading, "Needs more voiced speech")
+        XCTAssertEqual(try line(.runOn, in: lines).reading, "8 pauses a minute")
+        XCTAssertEqual(try line(.runOn, in: lines).limit, "Flags at 15 s without a 0.5 s pause")
+        XCTAssertEqual(try line(.accent, in: lines).reading, "Needs the Apple engine and English")
+        _ = monitor.absorb([sample(.accent, at: 31, ["thWords": 0, "thSlips": 0, "unscored": 2])])
+        XCTAssertEqual(try line(.accent, in: CoachCheckLine.lines(monitor: monitor, preset: .presentation, promoted: [.pace])).reading, "No th words measured yet")
+    }
+
     func testSamplesAndTriggersAreCounted() {
         var monitor = CoachMonitor()
         XCTAssertTrue(monitor.absorb([sample(.trailingEndings, at: 24, ["phrases": 5, "trailing": 3]), trigger(.trailingEndings, at: 24, note: "shadow")]))

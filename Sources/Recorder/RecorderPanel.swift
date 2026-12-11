@@ -165,12 +165,29 @@ struct RecorderPanel: View {
     @ViewBuilder
     private var coachControls: some View {
         if model.state == .idle {
-            Toggle(isOn: Binding(get: { model.coachEnabled }, set: { model.coachEnabled = $0 })) {
-                Label("Voice coach", systemImage: "gauge.with.dots.needle.33percent")
+            HStack(spacing: 10) {
+                Toggle(isOn: Binding(get: { model.coachEnabled }, set: { model.coachEnabled = $0 })) {
+                    Label("Voice coach", systemImage: "gauge.with.dots.needle.33percent")
+                        .font(.caption)
+                }
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                Button {
+                    TrainingWindow.shared.show(model: model)
+                } label: {
+                    Label("Training", systemImage: "figure.mind.and.body")
+                        .font(.caption)
+                }
+                .buttonStyle(.borderless)
+            }
+        } else if let training = model.activeTraining {
+            Button {
+                TrainingWindow.shared.show(model: model)
+            } label: {
+                Label("Training: \(training.plan.title)", systemImage: "figure.mind.and.body")
                     .font(.caption)
             }
-            .toggleStyle(.switch)
-            .controlSize(.mini)
+            .buttonStyle(.borderless)
         } else if model.coach.isActive {
             HStack(spacing: 10) {
                 Menu {

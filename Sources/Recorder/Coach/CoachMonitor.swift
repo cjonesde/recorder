@@ -51,7 +51,7 @@ struct CoachCheckLine: Equatable, Identifiable {
 
     var id: DetectorID { detector }
 
-    static let order: [DetectorID] = [.pace, .talkShare, .soStarts, .risingEndings, .trailingEndings, .raisedVoice, .interruptions, .energy]
+    static let order: [DetectorID] = [.pace, .talkShare, .soStarts, .risingEndings, .trailingEndings, .runOn, .melody, .clarity, .accent, .raisedVoice, .interruptions, .energy]
 
     static func lines(monitor: CoachMonitor, preset: CoachPreset, promoted: Set<DetectorID>) -> [CoachCheckLine] {
         order.map { line(for: $0, monitor: monitor, preset: preset, promoted: promoted) }
@@ -88,6 +88,10 @@ struct CoachCheckLine: Equatable, Identifiable {
         case .raisedVoice: return "Raised voice"
         case .interruptions: return "Interruptions"
         case .energy: return "Energy"
+        case .clarity: return "Clarity"
+        case .melody: return "Melody"
+        case .runOn: return "Talking without a pause"
+        case .accent: return "\u{201C}th\u{201D} sounds"
         }
     }
 
@@ -145,6 +149,21 @@ struct CoachCheckLine: Equatable, Identifiable {
             if let offset = values["offsetDB"] { return "Level \(signed(offset)) dB vs usual" }
             if let level = values["levelDB"] { return "Level \(Int(level.rounded())) dB" }
             return "Waiting for your voice"
+        case .clarity:
+            if let clarity = values["clarity"] { return "Clarity \(percent(clarity))%" }
+            return values.isEmpty ? "Measuring" : "Learning your usual articulation"
+        case .melody:
+            guard let span = values["spanST"] else { return "Needs more voiced speech" }
+            return "Pitch span \(String(format: "%.1f", span)) st"
+        case .runOn:
+            if let run = values["runSeconds"], run >= 1 { return "Talking for \(Int(run)) s without a pause" }
+            if let perMinute = values["pausesPerMinute"] { return "\(Int(perMinute.rounded())) pauses a minute" }
+            return "No run of speech yet"
+        case .accent:
+            if note == "inactive" { return "Needs the Apple engine and English" }
+            let words = count("thWords")
+            guard words > 0 else { return "No th words measured yet" }
+            return "\(count("thSlips")) of \(words) th words sounded like s"
         }
     }
 
@@ -166,6 +185,14 @@ struct CoachCheckLine: Equatable, Identifiable {
             return "Counted, never flags"
         case .energy:
             return "The bar in the capsule"
+        case .clarity:
+            return "Flags at \(percent(CoachLimits.lowClarity))% or less for \(CoachLimits.claritySeconds) s"
+        case .melody:
+            return "Flags under \(number(CoachLimits.monotoneSemitones)) st for \(CoachLimits.monotoneSeconds) s"
+        case .runOn:
+            return "Flags at \(number(preset.runOnSeconds)) s without a \(number(CoachLimits.runOnPause)) s pause"
+        case .accent:
+            return "Flags at \(percent(CoachLimits.accentShare))% of the last \(CoachLimits.accentWindow) th words"
         }
     }
 }

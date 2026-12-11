@@ -162,6 +162,7 @@ final class StreamingAudioInput: @unchecked Sendable {
     private var accepting = false
     private var overrunReason: LiveStopReason?
     private var position: Int64 = 0
+    private var micConsumed: Int64 = 0
     let bufferLifetimes = BufferLifetimeLog()
 
     private static func agedReason(_ channelIndex: Int) -> LiveStopReason {
@@ -169,6 +170,13 @@ final class StreamingAudioInput: @unchecked Sendable {
     }
 
     var pendingFrames: Int { lock.withLock { channels.reduce(0) { $0 + $1.count } } }
+
+    var micLeadSeconds: Double {
+        lock.withLock {
+            guard let format else { return 0 }
+            return Double(position - micConsumed) / format.sampleRate
+        }
+    }
 
     var pendingSeconds: Double {
         lock.withLock {
@@ -184,6 +192,7 @@ final class StreamingAudioInput: @unchecked Sendable {
             accepting = true
             overrunReason = nil
             position = 0
+            micConsumed = 0
         }
         _ = bufferLifetimes.begin()
     }
@@ -263,6 +272,7 @@ final class StreamingAudioInput: @unchecked Sendable {
                 else { buffer.int16ChannelData![0][i] = Int16(max(-32768, min(32767, mixed * 32768))) }
             }
             desktop.consume(min(n, desktop.count))
+            micConsumed += Int64(min(n, mic.count))
             mic.consume(min(n, mic.count))
             let start = CMTime(value: position, timescale: Int32(rate))
             position += Int64(n)

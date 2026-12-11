@@ -25,10 +25,16 @@ final class CoachPump: @unchecked Sendable {
     static let clipRingSeconds = 30.0
     static let clipsFolderName = "coach-clips"
     static let logName = "coach.jsonl"
+    static let trainingResultName = "training.json"
+    static let trainingPublishEvery = 2
 
     let folder: URL
     var onHUD: (@Sendable (CoachHUDState) -> Void)?
     var onMonitor: (@Sendable (CoachMonitor) -> Void)?
+    var onTraining: (@Sendable (TrainingSnapshot) -> Void)?
+    private(set) var trainingResult: TrainingResult?
+    private var pumpCount = 0
+    private var lastTraining: TrainingSnapshot?
 
     private let queue = DispatchQueue(label: "recorder.coach", qos: .userInitiated)
     private let micRing = FloatRingBuffer(capacityFrames: CoachPump.ringFrames)
@@ -101,6 +107,13 @@ final class CoachPump: @unchecked Sendable {
         }
     }
 
+    func setHypothesis(_ text: String) {
+        queue.async { [self] in
+            guard !stopped else { return }
+            coach.setHypothesis(text)
+        }
+    }
+
     func audioRetentionChanged(retains: Bool) {
         queue.async { [self] in
             retainsAudio = retains
@@ -123,6 +136,8 @@ final class CoachPump: @unchecked Sendable {
                 let flushed = coach.flush()
                 for event in flushed.events { write(event) }
                 for request in flushed.clips { writeClip(request) }
+                trainingResult = coach.trainingResult()
+                writeTrainingResult()
             }
             stopped = true
             try? log?.close()
@@ -144,6 +159,19 @@ final class CoachPump: @unchecked Sendable {
             lastHUD = output.hud
             onHUD?(output.hud)
         }
+        pumpCount += 1
+        if let training = output.training, pumpCount.isMultiple(of: Self.trainingPublishEvery), training != lastTraining {
+            lastTraining = training
+            onTraining?(training)
+        }
+    }
+
+    private func writeTrainingResult() {
+        guard let trainingResult else { return }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(trainingResult) else { return }
+        try? data.write(to: folder.appendingPathComponent(Self.trainingResultName), options: .atomic)
     }
 
     private func drain(_ ring: FloatRingBuffer, source: CoachSource, rate: Double) {
@@ -233,13 +261,18 @@ final class CoachController {
     private(set) var monitor = CoachMonitor()
     private(set) var showsChecks = false
     private(set) var hiddenForSession = false
+    private(set) var training: TrainingSnapshot?
+    private(set) var plan: TrainingPlan?
+    private(set) var lastResult: TrainingResult?
+    private(set) var microphoneName = "default"
 
     @ObservationIgnored nonisolated let relay = CoachRelay()
     @ObservationIgnored private var pump: CoachPump?
     @ObservationIgnored private var lineTimer: Timer?
     @ObservationIgnored private var seenLines = Set<UUID>()
     @ObservationIgnored private var lines: (@MainActor () -> [TranscriptLine])?
-    @ObservationIgnored private var micName = "default"
+    @ObservationIgnored private var hypothesis: (@MainActor () -> String)?
+    @ObservationIgnored private var lineOffset: (@MainActor () -> Double)?
     @ObservationIgnored private let store: CoachStore
     @ObservationIgnored var showsPanel = true
 
@@ -247,17 +280,45 @@ final class CoachController {
         self.store = store ?? CoachStore.shared
     }
 
-    func start(folder: URL, language: String, engine: LiveEngineKind?, attendeeCount: Int?, retainsAudio: Bool, lines: @escaping @MainActor () -> [TranscriptLine]) {
+    static func currentMicrophoneName() -> String {
+        AVCaptureDevice.default(for: .audio)?.localizedName ?? "default"
+    }
+
+    func start(
+        folder: URL,
+        language: String,
+        engine: LiveEngineKind?,
+        attendeeCount: Int?,
+        retainsAudio: Bool,
+        lines: @escaping @MainActor () -> [TranscriptLine],
+        training plan: TrainingPlan? = nil,
+        profile: TrainingProfile? = nil,
+        hypothesis: (@MainActor () -> String)? = nil,
+        lineOffset: (@MainActor () -> Double)? = nil
+    ) {
         if isActive { stop(discard: true) }
-        micName = AVCaptureDevice.default(for: .audio)?.localizedName ?? "default"
+        microphoneName = Self.currentMicrophoneName()
         var config = CoachConfig(language: language)
-        config.preset = CoachPreset.pick(attendeeCount: attendeeCount)
-        config.promoted = Preferences.coachPromoted
-        config.withholding = Preferences.coachWithholding
-        config.cueOffSession = CuePolicy.isCueOffSession(index: store.nextSessionIndex(), withholding: config.withholding)
         config.transcriptCues = engine == .apple
-        config.baselineRate = store.baseline.rate(language: language)
-        config.baselineLevelDB = store.baseline.level(mic: micName)
+        config.baselineRate = store.baseline.rate(language: language) ?? (plan == nil ? nil : profile?.rate)
+        config.baselineLevelDB = store.baseline.level(mic: microphoneName) ?? (plan == nil ? nil : profile?.levelDB)
+        config.baselineClarity = store.baseline.clarity(mic: microphoneName) ?? profile?.normal
+        config.clarityCalibration = profile?.calibration
+        if let plan {
+            config.training = plan
+            config.preset = TrainingScenario.find(plan.id)?.preset ?? .presentation
+            config.withholding = false
+            if plan.kind == .voiceCheck {
+                config.baselineClarity = nil
+                config.clarityCalibration = nil
+            }
+        } else {
+            config.preset = CoachPreset.pick(attendeeCount: attendeeCount)
+            config.promoted = Preferences.coachPromoted
+            config.withholding = Preferences.coachWithholding
+            config.cueOffSession = CuePolicy.isCueOffSession(index: store.nextSessionIndex(), withholding: config.withholding)
+            config.showsClarity = Preferences.coachShowsClarity
+        }
         let pump = CoachPump(folder: folder, config: config, retainsAudio: retainsAudio)
         pump.onHUD = { [weak self, weak pump] state in
             Task { @MainActor in
@@ -271,7 +332,18 @@ final class CoachController {
                 self.monitor = monitor
             }
         }
+        pump.onTraining = { [weak self, weak pump] snapshot in
+            Task { @MainActor in
+                guard let self, let pump, self.pump === pump else { return }
+                self.training = snapshot
+            }
+        }
         self.pump = pump
+        self.plan = plan
+        self.hypothesis = plan == nil ? nil : hypothesis
+        self.lineOffset = lineOffset
+        training = nil
+        lastResult = nil
         self.lines = engine == nil ? nil : lines
         seenLines = []
         preset = config.preset
@@ -283,16 +355,16 @@ final class CoachController {
         isActive = true
         pump.start()
         relay.set(pump)
-        lineTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+        lineTimer = Timer.scheduledTimer(withTimeInterval: plan == nil ? 0.5 : 0.2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.forwardLines() }
         }
-        if showsPanel { CoachHUDPanel.shared.show(controller: self) }
+        if showsPanel, plan == nil { CoachHUDPanel.shared.show(controller: self) }
     }
 
     static let keepLogOwnSeconds = 5.0
 
     static func removeArtifacts(in folder: URL) {
-        for name in [CoachPump.logName, CoachPump.clipsFolderName, CoachLabels.fileName] {
+        for name in [CoachPump.logName, CoachPump.clipsFolderName, CoachLabels.fileName, CoachPump.trainingResultName] {
             try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
         }
     }
@@ -305,12 +377,18 @@ final class CoachController {
         lineTimer = nil
         forwardLines()
         let summary = pump.stop()
-        if !discard {
-            store.baseline.record(summary, mic: micName)
+        if plan != nil {
+            lastResult = discard ? nil : pump.trainingResult
+        } else if !discard {
+            store.baseline.record(summary, mic: microphoneName)
             store.save()
         }
         self.pump = nil
         lines = nil
+        hypothesis = nil
+        lineOffset = nil
+        plan = nil
+        training = nil
         isActive = false
         hud = nil
         CoachHUDPanel.shared.close()
@@ -352,6 +430,17 @@ final class CoachController {
     private func forwardLines() {
         guard let pump, let lines else { return }
         let fresh = lines().filter { seenLines.insert($0.id).inserted }
-        pump.ingest(lines: fresh.map { CoachLine(time: $0.time, text: $0.text, isOwn: $0.speaker == "You", end: $0.end) })
+        let training = plan != nil
+        let lead = fresh.isEmpty ? 0 : (lineOffset?() ?? 0)
+        pump.ingest(lines: fresh.map { line in
+            CoachLine(
+                time: max(0, line.time - lead),
+                text: line.text,
+                isOwn: training ? line.speaker != "Them" : line.speaker == "You",
+                end: line.end.map { $0 - lead },
+                words: line.words.map { CoachWord(text: $0.text, start: $0.start - lead, end: $0.end - lead) }
+            )
+        })
+        if let hypothesis { pump.setHypothesis(hypothesis()) }
     }
 }

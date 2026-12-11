@@ -159,6 +159,19 @@ struct EndingsDetector {
         return fired
     }
 
+    var marks: [EndingMark] {
+        (recent + pending).filter { !$0.question }.suffix(Self.window).map { ending in
+            let shape: EndingMark.Shape
+            switch ending.contour {
+            case .rise: shape = .rise
+            case .fall: shape = .fall
+            case .level: shape = .level
+            case .unmeasured: shape = .unclear
+            }
+            return EndingMark(shape: shape, trailing: ending.trailing)
+        }
+    }
+
     var risingRate: Double? {
         let measured = recent.filter { $0.contour != .unmeasured }
         guard !measured.isEmpty else { return nil }

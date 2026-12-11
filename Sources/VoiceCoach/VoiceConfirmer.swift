@@ -35,6 +35,6 @@ struct VoiceConfirmer {
     }
 
     private static func unconfirmed(_ frame: FrameAnalysis) -> FrameAnalysis {
-        FrameAnalysis(index: frame.index, t: frame.t, micDB: frame.micDB, gate: .silence, f0: 0, floorDB: frame.floorDB)
+        FrameAnalysis(index: frame.index, t: frame.t, micDB: frame.micDB, gate: .silence, f0: 0, floorDB: frame.floorDB, highDB: frame.highDB)
     }
 }

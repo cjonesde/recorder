@@ -14,10 +14,14 @@ public enum DetectorID: String, Codable, CaseIterable, Sendable {
     case raisedVoice
     case talkShare
     case interruptions
+    case clarity
+    case melody
+    case runOn
+    case accent
 
     public var isPromotable: Bool {
         switch self {
-        case .pace, .soStarts, .risingEndings, .trailingEndings, .talkShare: return true
+        case .pace, .soStarts, .risingEndings, .trailingEndings, .talkShare, .clarity, .melody, .runOn, .accent: return true
         case .energy, .raisedVoice, .interruptions: return false
         }
     }
@@ -38,17 +42,33 @@ public enum GateState: String, Codable, Sendable {
     case unknown
 }
 
+public struct CoachWord: Sendable, Equatable {
+    public let text: String
+    public let start: Double
+    public let end: Double
+    public let confidence: Double?
+
+    public init(text: String, start: Double, end: Double, confidence: Double? = nil) {
+        self.text = text
+        self.start = start
+        self.end = end
+        self.confidence = confidence
+    }
+}
+
 public struct CoachLine: Sendable, Equatable {
     public let time: Double
     public let text: String
     public let isOwn: Bool
     public let end: Double?
+    public let words: [CoachWord]
 
-    public init(time: Double, text: String, isOwn: Bool, end: Double? = nil) {
+    public init(time: Double, text: String, isOwn: Bool, end: Double? = nil, words: [CoachWord] = []) {
         self.time = time
         self.text = text
         self.isOwn = isOwn
         self.end = end
+        self.words = words
     }
 }
 
@@ -88,6 +108,7 @@ public struct CoachHUDState: Equatable, Sendable {
     public var talkShare: Double?
     public var talkShareHigh: Bool
     public var preset: CoachPreset
+    public var clarity: Double? = nil
 
     public static func idle(_ preset: CoachPreset) -> CoachHUDState {
         CoachHUDState(energy: nil, gate: .silence, litCues: [], talkShare: nil, talkShareHigh: false, preset: preset)
@@ -112,6 +133,7 @@ public struct CoachOutput: Sendable {
     public var hud: CoachHUDState
     public var events: [CoachEvent]
     public var clips: [ClipRequest]
+    public var training: TrainingSnapshot? = nil
 }
 
 public struct CoachSessionSummary: Codable, Equatable, Sendable {
@@ -119,11 +141,15 @@ public struct CoachSessionSummary: Codable, Equatable, Sendable {
     public let ownSpeechSeconds: Double
     public let articulationRate: Double?
     public let levelDB: Double?
+    public let clarity: ClarityLevels?
+    public let pitchSpanST: Double?
 
-    public init(language: String, ownSpeechSeconds: Double, articulationRate: Double?, levelDB: Double?) {
+    public init(language: String, ownSpeechSeconds: Double, articulationRate: Double?, levelDB: Double?, clarity: ClarityLevels? = nil, pitchSpanST: Double? = nil) {
         self.language = language
         self.ownSpeechSeconds = ownSpeechSeconds
         self.articulationRate = articulationRate
         self.levelDB = levelDB
+        self.clarity = clarity
+        self.pitchSpanST = pitchSpanST
     }
 }

@@ -8,6 +8,7 @@ struct FrameAnalysis {
     let f0: Double
     let floorDB: Double
     var remoteAudible = false
+    var highDB = FrameAnalyzer.floorDB
 
     var isOwn: Bool { gate == .own }
 }
@@ -54,6 +55,18 @@ public final class VoiceCoach {
     private var clipPlanner: ClipPlanner
     private var prosody = ProsodyProxies()
     private var turns: TurnTaking
+    private var highBand: HighBand
+    private var micHigh: FrameAnalyzer
+    private var highScratch: [Float] = []
+    private var clarity: ArticulationMeter
+    private var melody = MelodyMeter()
+    private var pauses = PauseTracker()
+    private var accent = AccentMonitor()
+    private var history = FrameHistory()
+    private var director: TrainingDirector?
+    private var heardFinal = ""
+    private var hypothesis = ""
+    private var heardChanged = false
 
     public init(config: CoachConfig, random: any RandomNumberGenerator = SystemRandomNumberGenerator()) {
         self.config = config
@@ -70,6 +83,14 @@ public final class VoiceCoach {
         endings = EndingsDetector(tuning: config.tuning)
         clipPlanner = ClipPlanner(tuning: config.tuning)
         turns = TurnTaking(tuning: config.tuning)
+        highBand = HighBand(rate: config.tuning.analysisRate)
+        micHigh = FrameAnalyzer(tuning: config.tuning, retainedSeconds: 0.2)
+        clarity = ArticulationMeter(baseline: config.baselineClarity, calibration: config.clarityCalibration)
+        director = config.training.map(TrainingDirector.init(plan:))
+    }
+
+    private var accentActive: Bool {
+        config.transcriptCues && config.language.lowercased().hasPrefix("en")
     }
 
     public func ingest(_ source: CoachSource, _ samples: UnsafeBufferPointer<Float>, sampleRate: Double) {
@@ -77,7 +98,12 @@ public final class VoiceCoach {
         switch source {
         case .mic:
             micDownsampler.process(samples, rate: sampleRate, into: &scratch)
-            pendingMic.append(contentsOf: micFrames.push(scratch))
+            highBand.process(scratch, into: &highScratch)
+            let levels = micFrames.push(scratch)
+            let highs = micHigh.push(highScratch)
+            for (level, high) in zip(levels, highs) {
+                pendingMic.append(LevelFrame(index: level.index, db: level.db, highDB: high.db))
+            }
         case .desktop:
             desktopDownsampler.process(samples, rate: sampleRate, into: &scratch)
             let frames = desktopFrames.push(scratch)
@@ -122,6 +148,12 @@ public final class VoiceCoach {
         observe(line)
     }
 
+    public func setHypothesis(_ text: String) {
+        guard director != nil, text != hypothesis else { return }
+        hypothesis = text
+        heardChanged = true
+    }
+
     public func setPreset(_ preset: CoachPreset) {
         guard preset != config.preset else { return }
         config.preset = preset
@@ -156,7 +188,7 @@ public final class VoiceCoach {
             pendingHead += 1
         }
         compact()
-        let output = CoachOutput(hud: hud(at: lastTime), events: events, clips: clips)
+        let output = CoachOutput(hud: hud(at: lastTime), events: events, clips: clips, training: trainingSnapshot())
         events.removeAll(keepingCapacity: true)
         clips.removeAll(keepingCapacity: true)
         return output
@@ -164,10 +196,32 @@ public final class VoiceCoach {
 
     public func flush() -> CoachOutput {
         record(clipPlanner.flush(at: lastTime), at: lastTime)
-        let output = CoachOutput(hud: hud(at: lastTime), events: events, clips: clips)
+        let output = CoachOutput(hud: hud(at: lastTime), events: events, clips: clips, training: trainingSnapshot())
         events.removeAll(keepingCapacity: true)
         clips.removeAll(keepingCapacity: true)
         return output
+    }
+
+    private func trainingSnapshot() -> TrainingSnapshot? {
+        guard director != nil else { return nil }
+        if heardChanged {
+            heardChanged = false
+            director?.heard(final: heardFinal, hypothesis: hypothesis)
+        }
+        return director?.snapshot(
+            at: lastTime,
+            gate: lastGate,
+            ownSeconds: ownSpeechSeconds,
+            endings: endings.marks,
+            centerSemitone: endings.sessionF0.map(MelodyMeter.semitone)
+        )
+    }
+
+    public func trainingResult() -> TrainingResult? {
+        guard var director else { return nil }
+        let spoken = [heardFinal, hypothesis].filter { !$0.isEmpty }.joined(separator: " ")
+        director.heard(final: spoken, hypothesis: "")
+        return director.result(seconds: lastTime, summary: finish())
     }
 
     public func clearCues() {
@@ -175,7 +229,14 @@ public final class VoiceCoach {
     }
 
     public func finish() -> CoachSessionSummary {
-        CoachSessionSummary(language: config.language, ownSpeechSeconds: ownSpeechSeconds, articulationRate: pace.sessionRateMedian, levelDB: energy.sessionLevelMedian)
+        CoachSessionSummary(
+            language: config.language,
+            ownSpeechSeconds: ownSpeechSeconds,
+            articulationRate: pace.sessionRateMedian,
+            levelDB: energy.sessionLevelMedian,
+            clarity: clarity.sessionLevels,
+            pitchSpanST: melody.sessionSpanST
+        )
     }
 
     private func time(of index: Int) -> Double { Double(index + 1) * tuning.frameSeconds }
@@ -195,7 +256,7 @@ public final class VoiceCoach {
         if state == .own, let samples = micFrames.window(endingAt: i, length: pitch.span) {
             f0 = pitch.f0(samples)
         }
-        var analysis = FrameAnalysis(index: i, t: time(of: i), micDB: frame.db, gate: state, f0: f0, floorDB: gate.micFloorDB)
+        var analysis = FrameAnalysis(index: i, t: time(of: i), micDB: frame.db, gate: state, f0: f0, floorDB: gate.micFloorDB, highDB: frame.highDB)
         if state == .overlap {
             let recent = tuning.frames(TurnTaking.audibleRecentSeconds)
             analysis.remoteAudible = ((i - recent)...i).contains { desktopLevel($0).map(gate.isTapActive) ?? false }
@@ -252,16 +313,35 @@ public final class VoiceCoach {
         pace.observe(frame)
         energy.observe(frame)
         endings.observe(frame)
-        prosody.observe(frame, newPeak: pace.totalSyllables > syllablesBefore ? pace.lastPeak : nil)
+        let newPeak = pace.totalSyllables > syllablesBefore ? pace.lastPeak : nil
+        prosody.observe(frame, newPeak: newPeak)
         turns.observe(t: frame.t, gate: frame.gate, remoteAudible: frame.remoteAudible)
+        clarity.observe(frame, newPeak: newPeak)
+        melody.observe(frame)
+        pauses.observe(frame, frameSeconds: tuning.frameSeconds)
+        accent.observe(frame)
+        history.append(frame)
+        director?.observe(frame)
     }
 
     private func observe(_ line: CoachLine) {
         endings.observe(line)
-        guard config.transcriptCues, line.isOwn else { return }
+        guard line.isOwn else { return }
+        if director != nil {
+            heardFinal += heardFinal.isEmpty ? line.text : " " + line.text
+            heardChanged = true
+        }
+        guard config.transcriptCues else { return }
+        let t = max(line.time, 0)
+        if accentActive {
+            let found = accent.check(line, history: history, frameSeconds: tuning.frameSeconds)
+            director?.add(found)
+            if accent.shouldTrigger(at: max(t, lastTime)) {
+                fire(.accent, at: t, values: accent.sample(), clip: Self.clipWindow(for: line, from: t))
+            }
+        }
         let result = sentenceStarts.observe(line)
         guard result.sentences > 0 else { return }
-        let t = max(line.time, 0)
         if sentenceStarts.shouldTrigger(at: max(t, lastTime)) {
             fire(.soStarts, at: t, values: sentenceStarts.sample(), clip: Self.clipWindow(for: line, from: t))
         }
@@ -307,6 +387,30 @@ public final class VoiceCoach {
         if prosodyTick.trigger { fire(.raisedVoice, at: t, values: prosodyTick.values) }
         events.append(CoachEvent(t: t, kind: .sample, detector: .talkShare, values: turns.talkShareSample()))
         events.append(CoachEvent(t: t, kind: .sample, detector: .interruptions, values: turns.interruptionSample()))
+        let speaking = pace.isSpeaking(at: t)
+        let clarityTick = clarity.tick(at: t, speaking: speaking)
+        events.append(CoachEvent(t: t, kind: .sample, detector: .clarity, values: clarityTick.values))
+        if clarityTick.trigger { fire(.clarity, at: t, values: clarityTick.values) }
+        let melodyTick = melody.tick(at: t, speaking: speaking)
+        events.append(CoachEvent(t: t, kind: .sample, detector: .melody, values: melodyTick.values))
+        if melodyTick.trigger { fire(.melody, at: t, values: melodyTick.values) }
+        let runLimit = director.map { $0.plan.targets[.pauses]?.high } ?? config.preset.runOnSeconds
+        let pauseTick = pauses.tick(at: t, limit: runLimit)
+        events.append(CoachEvent(t: t, kind: .sample, detector: .runOn, values: pauseTick.values))
+        if pauseTick.trigger { fire(.runOn, at: t, values: pauseTick.values) }
+        events.append(CoachEvent(t: t, kind: .sample, detector: .accent, values: accent.sample(), note: accentActive ? nil : "inactive"))
+        guard director != nil else { return }
+        var values: [TrainingMeasure: Double] = [.pauses: pauses.runSeconds(at: t)]
+        let reference = pace.effectiveBaseline
+        if let rate = pace.rate { values[.pace] = rate / (reference ?? TrainingDirector.defaultRate) }
+        if let level = energy.value(at: t) { values[.energy] = level }
+        if let value = clarity.value(at: t) { values[.clarity] = value }
+        if let span = melody.spanST { values[.melody] = span }
+        if let rate = endings.risingRate { values[.endings] = rate }
+        if let rate = endings.trailingRate { values[.trailing] = rate }
+        if config.transcriptCues, let rate = sentenceStarts.rate { values[.soStarts] = rate }
+        if accentActive, let rate = accent.rate { values[.accent] = rate }
+        director?.tick(at: t, speaking: speaking, values: values, usesDefaultPace: reference == nil)
     }
 
     @discardableResult
@@ -328,6 +432,7 @@ public final class VoiceCoach {
             state.talkShareHigh = config.preset.talkShareHigh.map { share > $0 } ?? false
         }
         state.litCues = Set(litUntil.filter { $0.value > t }.keys)
+        if config.showsClarity { state.clarity = clarity.value(at: t) }
         return state
     }
 
@@ -340,6 +445,7 @@ public final class VoiceCoach {
         if let rate = config.baselineRate { values["baselineRate"] = rate }
         if let level = config.baselineLevelDB { values["baselineLevelDB"] = level }
         let promoted = config.promoted.map(\.rawValue).sorted().joined(separator: ",")
-        return CoachEvent(t: 0, kind: .session, values: values, note: "language=\(config.language) preset=\(config.preset.rawValue) promoted=\(promoted)")
+        let training = config.training.map { " training=\($0.id)" } ?? ""
+        return CoachEvent(t: 0, kind: .session, values: values, note: "language=\(config.language) preset=\(config.preset.rawValue) promoted=\(promoted)\(training)")
     }
 }

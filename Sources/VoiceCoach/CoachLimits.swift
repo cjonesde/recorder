@@ -13,4 +13,11 @@ public enum CoachLimits {
     public static let raisedLevelDB = ProsodyProxies.levelThresholdDB
     public static let raisedSeconds = ProsodyProxies.consecutiveTicks
     public static let talkShareMinimumSeconds = TurnTaking.minimumSeconds
+    public static let lowClarity = ArticulationMeter.lowClarity
+    public static let claritySeconds = ArticulationMeter.consecutiveTicks
+    public static let monotoneSemitones = MelodyMeter.monotoneST
+    public static let monotoneSeconds = MelodyMeter.consecutiveTicks
+    public static let runOnPause = PauseTracker.pause
+    public static let accentShare = AccentMonitor.threshold
+    public static let accentWindow = AccentMonitor.window
 }

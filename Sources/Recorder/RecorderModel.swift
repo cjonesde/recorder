@@ -120,6 +120,8 @@ final class RecorderModel {
         didSet { Preferences.coachPromoted = coachPromoted }
     }
     let coach = CoachController()
+    private(set) var activeTraining: TrainingTake?
+    private(set) var lastTrainingResult: TrainingResult?
 
     var showDebugInfo: Bool = false {
         didSet {
@@ -380,22 +382,30 @@ final class RecorderModel {
 
     // MARK: - Recording control
 
+    func startTraining(_ plan: TrainingPlan, language: String) {
+        startRecording(meeting: nil, training: TrainingTake(plan: plan, language: language))
+    }
+
     func startRecording(meeting: Meeting?) {
+        startRecording(meeting: meeting, training: nil)
+    }
+
+    private func startRecording(meeting: Meeting?, training: TrainingTake?) {
         guard canStartRecording else { return }
         liveRestartTask?.cancel()
         liveRestartTask = nil
         lastLiveRestartAt = nil
         liveFailureStreak = 0
 
-        let mode = audioHandlingMode
-        guard !mode.producesNothing(liveTranscriptionEnabled: liveTranscriptionEnabled) else {
+        let wantsLive = training != nil || liveTranscriptionEnabled
+        let mode = training == nil ? audioHandlingMode : (Preferences.trainingKeepsAudio ? .keepAudio : .transcriptOnly)
+        guard !mode.producesNothing(liveTranscriptionEnabled: wantsLive) else {
             statusMessage = "Transcript-only mode needs live transcription switched on, otherwise nothing would be saved."
             return
         }
 
-        let language = transcriptionLanguage
-        let wantsLive = liveTranscriptionEnabled
-        let kind = liveEngine
+        let language = training?.language ?? transcriptionLanguage
+        let kind = training == nil ? liveEngine : LiveEngineKind.apple
         recordingUsesLive = wantsLive
         if wantsLive { unloadOfflineModels() }
         state = .preparing
@@ -427,7 +437,7 @@ final class RecorderModel {
                 }
                 try Task.checkCancellation()
                 guard self.state == .preparing else { return }
-                self.startPreparedRecording(meeting: meeting, mode: mode)
+                self.startPreparedRecording(meeting: meeting, mode: mode, training: training)
             } catch {
                 guard !Task.isCancelled else { return }
                 diagnostics?.record("preparation failed", detail: error.localizedDescription)
@@ -445,11 +455,11 @@ final class RecorderModel {
         return "Preparing \(kind.label)… \(Int((min(max(progress, 0), 1) * 100).rounded()))%"
     }
 
-    private func startPreparedRecording(meeting: Meeting?, mode: AudioHandlingMode) {
+    private func startPreparedRecording(meeting: Meeting?, mode: AudioHandlingMode, training: TrainingTake? = nil) {
         let now = Date()
         let session: RecordingSession
         do {
-            session = try RecordingSession.create(now: now, meetingTitle: meeting?.title, mode: mode)
+            session = try RecordingSession.create(now: now, meetingTitle: training?.folderTitle ?? meeting?.title, mode: mode)
         } catch {
             statusMessage = "Could not create recording folder: \(error.localizedDescription)"
             diagnostics?.record("capture failed", detail: error.localizedDescription)
@@ -461,6 +471,8 @@ final class RecorderModel {
         currentSession = session
         activeMeeting = meeting
         activeMode = mode
+        activeTraining = training
+        if training != nil { lastTrainingResult = nil }
         if diagnostics != nil { diagnosticsFolder = session.folderURL }
 
         // Clear any previous recording's transcription UI.
@@ -497,12 +509,15 @@ final class RecorderModel {
             }
         }
 
+        startCoach(session: session, meeting: meeting, mode: mode)
+
         // Start both captures.
         heartbeat?.resetLongest()
         do {
             try tap.start(writingTo: session.desktopURL)
             try mic.start(writingTo: session.micURL)
         } catch {
+            coach.stop(discard: true)
             statusMessage = "Could not start capture: \(error.localizedDescription)"
             diagnostics?.record("capture failed", detail: error.localizedDescription)
             stopDiagnosticsSampling()
@@ -511,6 +526,7 @@ final class RecorderModel {
             try? FileManager.default.removeItem(at: session.folderURL)
             currentSession = nil
             activeMeeting = nil
+            activeTraining = nil
             silenceMonitor = nil
             live.cancelSession()
             state = .idle
@@ -533,19 +549,23 @@ final class RecorderModel {
         state = .recording
         statusMessage = nil
         startElapsedTimer(from: now)
-        startCoach(session: session, meeting: meeting, mode: mode)
     }
 
     private func startCoach(session: RecordingSession, meeting: Meeting?, mode: AudioHandlingMode) {
-        guard coachEnabled else { return }
+        let training = activeTraining
+        guard coachEnabled || training != nil else { return }
         let live = self.live
         coach.start(
             folder: session.folderURL,
-            language: String(transcriptionLanguage.prefix(2)),
-            engine: recordingUsesLive ? liveEngine : nil,
+            language: String((training?.language ?? transcriptionLanguage).prefix(2)),
+            engine: recordingUsesLive ? (training == nil ? liveEngine : .apple) : nil,
             attendeeCount: meeting?.attendees.count,
             retainsAudio: mode.retainsAudio,
-            lines: { live.confirmedLines }
+            lines: { live.confirmedLines },
+            training: training?.plan,
+            profile: TrainingStore.shared.profile(mic: CoachController.currentMicrophoneName()),
+            hypothesis: { live.hypothesis },
+            lineOffset: { live.engine.inbox.micLeadSeconds }
         )
     }
 
@@ -618,6 +638,11 @@ final class RecorderModel {
         diagnostics?.recordStopRequest(source)
 
         let coachSummary = coach.stop()
+        if activeTraining != nil {
+            lastTrainingResult = coach.lastResult
+            if let result = coach.lastResult { TrainingStore.shared.finish(result, mic: coach.microphoneName) }
+            activeTraining = nil
+        }
         let desktopResult = tap.stop()
         let micResult = mic.stop()
 
@@ -704,7 +729,7 @@ final class RecorderModel {
             diagnostics: diagnostics,
             reportLanguage: reportLanguage
         )
-        let wantsTranscript = liveTranscriptionEnabled || mode.runsPolishPass
+        let wantsTranscript = recordingUsesLive || mode.runsPolishPass
         let runsPolish = mode.runsPolishPass
         claimTranscriptCard(pending, wantsTranscript ? .running : .idle)
         statusMessage = liveTask == nil ? "Mixing…" : "Finishing the transcript…"
@@ -808,6 +833,7 @@ final class RecorderModel {
         }
 
         coach.stop(discard: true)
+        activeTraining = nil
         _ = tap.stop()
         _ = mic.stop()
         liveRestartTask?.cancel()
@@ -960,6 +986,7 @@ final class RecorderModel {
         state = .idle
         currentSession = nil
         activeMeeting = nil
+        activeTraining = nil
         silenceMonitor = nil
         elapsed = 0
     }

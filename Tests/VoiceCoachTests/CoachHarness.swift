@@ -5,6 +5,7 @@ struct CoachRun {
     var events: [CoachEvent] = []
     var clips: [ClipRequest] = []
     var huds: [CoachHUDState] = []
+    var trainings: [TrainingSnapshot] = []
 
     var last: CoachHUDState? { huds.last }
 
@@ -43,6 +44,7 @@ func feed(_ coach: VoiceCoach, mic: [Float], desktop: [Float]?, rate: Double = 4
         run.events += output.events
         run.clips += output.clips
         run.huds.append(output.hud)
+        if let training = output.training { run.trainings.append(training) }
         offset = end
     }
     return run
@@ -66,4 +68,24 @@ func quietDesktop(seconds: Double, rate: Double = 48_000) -> [Float] {
 
 func speech(seconds: Double, syllables: Double = 4, levelDB: Double = -20, f0: Double = 130, seed: UInt64 = 1) -> [Float] {
     Synth.voice(f0: { t in f0 + 10 * sin(2 * .pi * 0.7 * t) }, syllablesPerSecond: syllables, seconds: seconds, levelDB: levelDB, seed: seed)
+}
+
+extension Synth {
+    static func articulated(seconds: Double, syllables: Double = 4, levelDB: Double = -20, consonantDB: Double?, humDB: Double?, f0: Double = 130, rate: Double = 48_000, seed: UInt64 = 3) -> [Float] {
+        var out = voice(f0: { _ in f0 }, syllablesPerSecond: syllables, seconds: seconds, rate: rate, levelDB: levelDB, seed: seed)
+        if let humDB { mix(&out, steady(f0: f0, seconds: seconds, rate: rate, levelDB: humDB)) }
+        if let consonantDB {
+            let hiss = noise(seconds: seconds, db: consonantDB, rate: rate, seed: seed &+ 7)
+            let period = 1 / syllables
+            for i in 0..<out.count {
+                let u = (Double(i) / rate).truncatingRemainder(dividingBy: period) / period
+                if u >= 0.68 && u < 0.92 { out[i] += hiss[i] }
+            }
+        }
+        return out
+    }
+
+    static func hissOnset(syllable index: Int, syllables: Double = 4) -> Double {
+        (Double(index) + 0.68) / syllables
+    }
 }
