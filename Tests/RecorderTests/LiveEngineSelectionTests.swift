@@ -27,6 +27,7 @@ class FakeLiveEngine: LiveSpeechEngine {
     let endSessionDelay: Duration?
     let endSessionStopReason: LiveStopReason?
     private(set) var prepareCalls = 0
+    private(set) var preparedLanguages: [String] = []
     private(set) var startSessionCalls = 0
     private(set) var unloadCalls = 0
     private(set) var capturedErrors: [Error] = []
@@ -47,6 +48,7 @@ class FakeLiveEngine: LiveSpeechEngine {
 
     func prepare(language: String, progress: @escaping @Sendable (Double?) -> Void) async throws -> PreparationInfo {
         prepareCalls += 1
+        preparedLanguages.append(language)
         onPrepare?()
         if let prepareDelay { try await Task.sleep(for: prepareDelay) }
         if let prepareError { throw prepareError }

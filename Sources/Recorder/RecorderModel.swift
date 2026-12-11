@@ -318,14 +318,13 @@ final class RecorderModel {
 
     private func restartLiveText(attempt: Int, retrying: Bool = false) {
         guard liveRestartTask == nil || retrying else { return }
-        let language = transcriptionLanguage
         liveRestartTask = Task { [weak self] in
             if attempt > 0 {
                 try? await Task.sleep(for: self?.liveRestartDelay(attempt) ?? .zero)
             }
             guard let self, !Task.isCancelled, self.isCapturing, self.live.inRecordingSession else { return }
             do {
-                try await self.live.restartSession(language: language)
+                try await self.live.restartSession()
                 self.liveRestartTask = nil
                 self.lastLiveRestartAt = ProcessInfo.processInfo.systemUptime
                 guard self.isCapturing else { return }

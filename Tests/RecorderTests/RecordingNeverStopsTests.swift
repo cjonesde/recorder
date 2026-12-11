@@ -34,6 +34,21 @@ final class RecordingNeverStopsTests: XCTestCase {
         XCTAssertEqual(model.live.restarts, 1)
     }
 
+    func testARestartKeepsTheLanguageTheSessionBeganWith() async throws {
+        let model = RecorderModel(engineFactory: { FakeLiveEngine(kind: $0) })
+        model.configureCaptures()
+        model.liveRestartDelay = { _ in .milliseconds(20) }
+        XCTAssertNotEqual(model.transcriptionLanguage, "pt-PT")
+        try await model.live.beginSession(language: "pt-PT")
+        model.state = .recording
+        let fake = try XCTUnwrap(model.live.engine as? FakeLiveEngine)
+
+        fake.captureFailed(LiveStopError(reason: .engineQueueFull, detail: nil))
+
+        try await waitUntil { fake.startSessionCalls == 2 }
+        XCTAssertEqual(fake.preparedLanguages, ["pt-PT", "pt-PT"])
+    }
+
     func testARestartThatFailsIsRetriedUntilLiveTextComesBack() async throws {
         let (model, fake) = try await recordingModel()
         fake.nextPrepareError = URLError(.cannotConnectToHost)

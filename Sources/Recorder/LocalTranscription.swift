@@ -168,6 +168,7 @@ final class LocalTranscriptionEngine {
     var hypothesis: String { engine.hypothesis }
     private(set) var inRecordingSession = false
     private(set) var restarts = 0
+    private var sessionLanguage: String?
     private var earlierLines: [TranscriptLine] = []
     private var sessionOffset: TimeInterval = 0
     @ObservationIgnored private var interruptedAt: TimeInterval?
@@ -186,6 +187,7 @@ final class LocalTranscriptionEngine {
 
     func beginSession(language: String, progress: @escaping @Sendable (Double?) -> Void = { _ in }) async throws {
         resetEarlierSessions()
+        sessionLanguage = language
         let info = try await engine.prepare(language: language, progress: progress)
         lastPreparation = info
         try Task.checkCancellation()
@@ -193,8 +195,8 @@ final class LocalTranscriptionEngine {
         inRecordingSession = true
     }
 
-    func restartSession(language: String) async throws {
-        guard inRecordingSession else { throw CancellationError() }
+    func restartSession() async throws {
+        guard inRecordingSession, let language = sessionLanguage else { throw CancellationError() }
         if engine.isSessionActive {
             let fedSeconds = engine.diagnostics().submittedThroughSeconds
             let stoppedAt = ProcessInfo.processInfo.systemUptime
