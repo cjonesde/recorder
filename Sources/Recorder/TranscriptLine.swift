@@ -31,7 +31,14 @@ struct TranscriptLine: Identifiable, Equatable {
 
     func shifted(by offset: TimeInterval) -> TranscriptLine {
         guard offset != 0 else { return self }
-        return TranscriptLine(id: id, time: time + offset, text: text, speaker: speaker, end: end.map { $0 + offset })
+        return TranscriptLine(
+            id: id,
+            time: time + offset,
+            text: text,
+            speaker: speaker,
+            end: end.map { $0 + offset },
+            words: words.map { TranscriptWord(text: $0.text, start: $0.start + offset, end: $0.end + offset) }
+        )
     }
 }
 

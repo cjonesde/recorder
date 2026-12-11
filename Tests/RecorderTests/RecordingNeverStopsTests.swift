@@ -49,6 +49,21 @@ final class RecordingNeverStopsTests: XCTestCase {
         XCTAssertEqual(fake.preparedLanguages, ["pt-PT", "pt-PT"])
     }
 
+    func testShiftingALineKeepsItsWordsOnTheSameTimeline() {
+        let line = TranscriptLine(time: 2, text: "think through", speaker: "You", end: 3, words: [
+            TranscriptWord(text: "think", start: 2, end: 2.4),
+            TranscriptWord(text: "through", start: 2.5, end: 3),
+        ])
+        let shifted = line.shifted(by: 60)
+        XCTAssertEqual(shifted.id, line.id)
+        XCTAssertEqual(shifted.time, 62)
+        XCTAssertEqual(shifted.end, 63)
+        XCTAssertEqual(shifted.words, [
+            TranscriptWord(text: "think", start: 62, end: 62.4),
+            TranscriptWord(text: "through", start: 62.5, end: 63),
+        ])
+    }
+
     func testARestartThatFailsIsRetriedUntilLiveTextComesBack() async throws {
         let (model, fake) = try await recordingModel()
         fake.nextPrepareError = URLError(.cannotConnectToHost)
