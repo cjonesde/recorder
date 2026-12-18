@@ -59,6 +59,18 @@ final class AppleStreamingVerificationTests: XCTestCase {
             .write(to: URL(fileURLWithPath: output))
     }
 
+    func testEveryPickerLanguageHasAnAppleTranscriber() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["RECORDER_APPLE_STREAM"] == "1")
+        for option in TranscriptionLanguage.options {
+            let found = await AppleTranscriber.make(language: option.id)
+            XCTAssertNotNil(found, "\(option.label) has no Apple transcriber on this Mac")
+        }
+        let german = await AppleTranscriber.make(language: "de-DE")
+        XCTAssertEqual(german?.0.name, "SpeechTranscriber")
+        let vietnamese = await AppleTranscriber.make(language: "vi-VN")
+        XCTAssertEqual(vietnamese?.0.name, "DictationTranscriber")
+    }
+
     func testCancelAndRestartRejectsOldTranscript() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["RECORDER_APPLE_STREAM"] == "1")
         let live = AppleLiveTranscriber()

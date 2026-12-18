@@ -31,6 +31,13 @@ final class SentenceStartTests: XCTestCase {
         XCTAssertEqual(result.matched, ["also", "so"])
     }
 
+    func testVietnameseSoIsAWordNotAFiller() {
+        var counter = SentenceStartCounter(language: "vi")
+        let result = counter.observe(CoachLine(time: 1, text: "So với năm ngoái, doanh thu tăng. So sánh hai con số.", isOwn: true))
+        XCTAssertEqual(result.sentences, 2)
+        XCTAssertEqual(result.starts, 0)
+    }
+
     func testEnglishDoesNotCountAlso() {
         var counter = SentenceStartCounter(language: "en")
         XCTAssertEqual(counter.observe(CoachLine(time: 1, text: "Also this matters.", isOwn: true)).starts, 0)

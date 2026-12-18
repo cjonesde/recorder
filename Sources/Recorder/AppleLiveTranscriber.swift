@@ -84,12 +84,46 @@ struct MeteredAnalyzerInputs: AsyncSequence, Sendable {
     }
 }
 
+/// SpeechTranscriber covers fewer languages than Apple's dictation model, so a language it
+/// lacks, such as Vietnamese, runs on DictationTranscriber in the same analyzer.
+enum AppleTranscriber {
+    case speech(SpeechTranscriber)
+    case dictation(DictationTranscriber)
+
+    static func make(language: String) async -> (AppleTranscriber, Locale)? {
+        let requested = Locale(identifier: language)
+        if let locale = await SpeechTranscriber.supportedLocale(equivalentTo: requested) {
+            return (.speech(SpeechTranscriber(locale: locale, transcriptionOptions: [],
+                reportingOptions: [.volatileResults, .fastResults], attributeOptions: [.audioTimeRange])), locale)
+        }
+        if let locale = await DictationTranscriber.supportedLocale(equivalentTo: requested) {
+            return (.dictation(DictationTranscriber(locale: locale, contentHints: [], transcriptionOptions: [.punctuation],
+                reportingOptions: [.volatileResults, .frequentFinalization], attributeOptions: [.audioTimeRange])), locale)
+        }
+        return nil
+    }
+
+    var module: any SpeechModule {
+        switch self {
+        case .speech(let transcriber): transcriber
+        case .dictation(let transcriber): transcriber
+        }
+    }
+
+    var name: String {
+        switch self {
+        case .speech: "SpeechTranscriber"
+        case .dictation: "DictationTranscriber"
+        }
+    }
+}
+
 @MainActor
 @Observable
 final class AppleLiveTranscriber: LiveSpeechEngine {
     let kind = LiveEngineKind.apple
     let finalizationTimeout: Duration = .seconds(10)
-    var displayName: String { "Apple SpeechTranscriber (\(localeIdentifier))" }
+    var displayName: String { "Apple \(transcriberName) (\(localeIdentifier))" }
     var isLoaded: Bool { loadedLocale != nil }
 
     private(set) var isSessionActive = false
@@ -97,6 +131,7 @@ final class AppleLiveTranscriber: LiveSpeechEngine {
     private(set) var failureMessage: String?
     private(set) var stopReason: LiveStopReason?
     private(set) var localeIdentifier = ""
+    private(set) var transcriberName = "SpeechTranscriber"
     var labelSpeakers = true
     var onFailure: (() -> Void)?
 
@@ -106,7 +141,7 @@ final class AppleLiveTranscriber: LiveSpeechEngine {
 
     nonisolated let inbox = StreamingAudioInput()
     @ObservationIgnored private var analyzer: SpeechAnalyzer?
-    @ObservationIgnored private var module: SpeechTranscriber?
+    @ObservationIgnored private var module: AppleTranscriber?
     @ObservationIgnored private var format: AVAudioFormat?
     @ObservationIgnored private var loadedLocale: String?
     @ObservationIgnored private var continuation: AsyncStream<AnalyzerInput>.Continuation?
@@ -123,21 +158,20 @@ final class AppleLiveTranscriber: LiveSpeechEngine {
         try Task.checkCancellation()
         cancelSession()
         let generation = self.generation
-        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: language)) else {
+        guard let found = await AppleTranscriber.make(language: language) else {
             throw StreamingSpeechError.unavailableLanguage
         }
+        let (transcriber, locale) = found
         try Task.checkCancellation()
-        let module = SpeechTranscriber(locale: locale, transcriptionOptions: [],
-            reportingOptions: [.volatileResults, .fastResults], attributeOptions: [.audioTimeRange])
-        if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
+        if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber.module]) {
             try await request.downloadAndInstall()
         }
         try Task.checkCancellation()
-        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]),
+        guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber.module]),
               format.channelCount == 1, [.pcmFormatFloat32, .pcmFormatInt16].contains(format.commonFormat) else {
             throw StreamingSpeechError.unsupportedFormat
         }
-        let analyzer = SpeechAnalyzer(modules: [module])
+        let analyzer = SpeechAnalyzer(modules: [transcriber.module])
         do {
             try await analyzer.prepareToAnalyze(in: format)
             try Task.checkCancellation()
@@ -148,9 +182,10 @@ final class AppleLiveTranscriber: LiveSpeechEngine {
         }
 
         self.analyzer = analyzer
-        self.module = module
+        self.module = transcriber
         self.format = format
         localeIdentifier = locale.identifier
+        transcriberName = transcriber.name
         let firstLoad = loadedLocale != locale.identifier
         loadedLocale = locale.identifier
         let elapsed = clock.now - began
@@ -189,14 +224,17 @@ final class AppleLiveTranscriber: LiveSpeechEngine {
 
         resultTask = Task { [weak self] in
             do {
-                for try await result in module.results {
-                    guard let self, generation == self.generation else { return }
-                    let start = CMTimeGetSeconds(result.range.start)
-                    let end = CMTimeGetSeconds(CMTimeRangeGetEnd(result.range))
-                    self.text.update(text: String(result.text.characters), start: start, end: end,
-                                     final: result.isFinal, speaker: self.speaker(start: start, end: end),
-                                     words: result.isFinal ? Self.words(in: result.text) : [])
-                    self.revision += 1
+                switch module {
+                case .speech(let transcriber):
+                    for try await result in transcriber.results {
+                        guard let self, generation == self.generation else { return }
+                        self.apply(result.text, range: result.range, isFinal: result.isFinal)
+                    }
+                case .dictation(let transcriber):
+                    for try await result in transcriber.results {
+                        guard let self, generation == self.generation else { return }
+                        self.apply(result.text, range: result.range, isFinal: result.isFinal)
+                    }
                 }
             } catch {
                 self?.fail(error, generation: generation)
@@ -261,6 +299,15 @@ final class AppleLiveTranscriber: LiveSpeechEngine {
         queued.reset(rate: 0)
         isSessionActive = false
         return LiveSessionResult(lines: confirmedLines, complete: failureMessage == nil, stopReason: stopReason)
+    }
+
+    private func apply(_ result: AttributedString, range: CMTimeRange, isFinal: Bool) {
+        let start = CMTimeGetSeconds(range.start)
+        let end = CMTimeGetSeconds(CMTimeRangeGetEnd(range))
+        text.update(text: String(result.characters), start: start, end: end,
+                    final: isFinal, speaker: speaker(start: start, end: end),
+                    words: isFinal ? Self.words(in: result) : [])
+        revision += 1
     }
 
     nonisolated static func words(in text: AttributedString) -> [TranscriptWord] {

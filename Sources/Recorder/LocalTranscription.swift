@@ -55,7 +55,7 @@ struct WhisperModelOption: Identifiable, Equatable {
 enum TranscriptionLanguage {
     static let options: [(id: String, label: String)] = [
         ("de-DE", "German"), ("en-US", "English"), ("fr-FR", "French"),
-        ("es-ES", "Spanish"), ("it-IT", "Italian")
+        ("es-ES", "Spanish"), ("it-IT", "Italian"), ("vi-VN", "Vietnamese")
     ]
 
     static func selection(for stored: String, preferred: String = Locale.preferredLanguages.first ?? "en") -> String {

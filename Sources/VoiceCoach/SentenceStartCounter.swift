@@ -1,7 +1,8 @@
 import Foundation
 
 struct SentenceStartCounter {
-    static let starters: [String: Set<String>] = ["en": ["so"], "de": ["so", "also"]]
+    /// Vietnamese "so" means "compare" ("So với ..."), so it is not a filler there.
+    static let starters: [String: Set<String>] = ["en": ["so"], "de": ["so", "also"], "vi": []]
     static let windowSentences = 10
     static let minimumSentences = 5
     static let threshold = 0.1
