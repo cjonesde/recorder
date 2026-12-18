@@ -110,6 +110,8 @@ final class AppleStreamingTests: XCTestCase {
         XCTAssertEqual(TranscriptionLanguage.selection(for: "auto", preferred: "de-AT"), "de-DE")
         XCTAssertEqual(TranscriptionLanguage.selection(for: "en"), "en-US")
         XCTAssertEqual(TranscriptionLanguage.selection(for: "fr-FR"), "fr-FR")
+        XCTAssertEqual(TranscriptionLanguage.selection(for: "auto", preferred: "vi-VN"), "vi-VN")
+        XCTAssertEqual(TranscriptionLanguage.label(for: "vi-VN"), "Vietnamese")
         XCTAssertEqual(TranscriptionLanguage.selection(for: "auto", preferred: "ja-JP"), "en-US")
         XCTAssertFalse(TranscriptionLanguage.options.contains { $0.id == "auto" })
     }

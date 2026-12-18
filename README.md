@@ -31,15 +31,19 @@ engine** before recording; the choice is remembered and fixed for that recording
 
 | Engine | Notes |
 | --- | --- |
-| Apple (default) | `SpeechAnalyzer` / `SpeechTranscriber`. Needs a language choice. Recognition runs in Apple's speech service process (`localspeechrecognition`), outside Recorder. |
+| Apple (default) | `SpeechAnalyzer` / `SpeechTranscriber`, or `DictationTranscriber` for a language `SpeechTranscriber` lacks. Needs a language choice. Recognition runs in Apple's speech service process (`localspeechrecognition`), outside Recorder. |
 | Nemotron | FluidAudio multilingual streaming model. Detects the language itself. |
 | Parakeet | FluidAudio sliding-window model. Shows no text for the first 13 s of a recording, and its newest words arrive 11 to 13 s late by design. |
 
-The language picker (German, English, French, Spanish, Italian) applies only to the
-Apple engine; Nemotron and Parakeet hide it. The selected locale stays fixed for that
-recording; automatic language switching is not supported for Apple. Old language choices
-migrate to the matching locale. A former Auto choice resolves to a supported system
-language, or English, and is shown in the picker.
+The language picker (German, English, French, Spanish, Italian, Vietnamese) applies only
+to the Apple engine; Nemotron and Parakeet hide it. `SpeechTranscriber` has no Vietnamese,
+so Vietnamese runs on Apple's older dictation model (`DictationTranscriber`), and the
+transcript header names it as the engine. That model adds no punctuation in Vietnamese.
+The voice coach does not count sentence-start fillers in Vietnamese, where "so" is an
+ordinary word. The selected locale stays fixed for that recording; automatic language
+switching is not supported for Apple. Old language choices migrate to the matching locale.
+A former Auto choice resolves to a supported system language, or English, and is shown in
+the picker.
 
 Nemotron and Parakeet hold audio inside the library that the app cannot erase. Steady
 state is about 25 s for Nemotron with recovery on and about 26 s for Parakeet, and decode
